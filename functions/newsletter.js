@@ -31,6 +31,9 @@
  *   node functions/newsletter.js                 next Sunday, from production jokes
  *   node functions/newsletter.js --sample        from the starter jokes in the app (no Firebase needed)
  *   node functions/newsletter.js --date 2026-12-20 --out issue.html
+ * Add `--to you@example.com` to also send that one address a test copy, with
+ * NEWSLETTER_SMTP_URL (and NEWSLETTER_FROM) in the environment. Do this before the
+ * first real send: mail apps differ, and only a real inbox shows what they do.
  */
 
 const crypto = require("crypto");
@@ -239,30 +242,111 @@ function issueJokeIds(issue) {
 }
 
 // ---------- The email ----------
+//
+// Written for mail apps, not browsers:
+// - Tables and inline styles for layout, and no `font:` shorthand: Outlook and
+//   Gmail drop or misread anything fancier. The one <style> block only adds
+//   phone padding and dark colors; without it the email is still complete.
+// - Dark mode: Apple Mail uses the dark colors below. Gmail and Outlook recolor
+//   emails by their own rules, so nothing here is black on white or white on
+//   black except text: every button and pill is a color that reads on both.
+// - Pills are a shade darker than the characters' app colors where the app color
+//   is under 4.5:1 against white text.
+// - Under 102KB, where Gmail cuts an email off (an issue is about 20KB).
 
 const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 
-function jokeHtml(id, joke, theme) {
+const INK = "#1c1c1e";
+const QUIET = "#636366";
+const PAGE = "#f4f1ea";
+const YELLOW = "#FDCA01";
+const YELLOW_INK = "#2A1F00";
+
+/** Punchline pill colors, each at least 4.5:1 */
+const PILLS = {
+  mr_funny: { bg: YELLOW, ink: YELLOW_INK },
+  mr_potty: { bg: "#4F270E", ink: "#FFF3DC" },
+  mr_love: { bg: "#C2185F", ink: "#ffffff" },
+  mr_sad: { bg: "#0566CC", ink: "#ffffff" },
+  mr_bad: { bg: "#C81F15", ink: "#ffffff" },
+  reader: { bg: "#157A45", ink: "#ffffff" },
+};
+
+function type(weight, size, lineHeight, color) {
+  return `font-family:${FONT};font-size:${size}px;line-height:${lineHeight};font-weight:${weight};color:${color}`;
+}
+
+const TABLE = `role="presentation" cellpadding="0" cellspacing="0" border="0"`;
+
+const EMAIL_HEAD = `<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<style>
+:root{color-scheme:light dark;supported-color-schemes:light dark}
+a{text-decoration:underline}
+@media (max-width:480px){
+.px{padding-left:20px!important;padding-right:20px!important}
+.title{font-size:30px!important}
+}
+@media (prefers-color-scheme:dark){
+.page{background:#000000!important}
+.card{background:#1c1c1e!important}
+.ink,.ink a{color:#f5f5f7!important}
+.quiet,.quiet a{color:#a1a1a6!important}
+.box{background:#2c2c2e!important}
+.pill-mr_potty{background:#FFF3DC!important;color:#4F270E!important}
+}
+[data-ogsc] .ink,[data-ogsc] .ink a{color:#f5f5f7!important}
+[data-ogsc] .quiet,[data-ogsc] .quiet a{color:#a1a1a6!important}
+[data-ogsb] .card{background:#1c1c1e!important}
+[data-ogsb] .box{background:#2c2c2e!important}
+</style>`;
+
+/** Outlook ignores max-width, so it gets a fixed-width table around the fluid one */
+function column(width, inner) {
+  return `<!--[if mso]><table ${TABLE} width="${width}" align="center"><tr><td><![endif]-->
+${inner}
+<!--[if mso]></td></tr></table><![endif]-->`;
+}
+
+/** A button that keeps its shape where padding on a link is ignored */
+function buttonHtml(label, url) {
+  return `<table ${TABLE}><tr><td bgcolor="${YELLOW}" style="background:${YELLOW};border-radius:999px">
+<a href="${escapeHtml(url)}" style="display:inline-block;padding:14px 30px;border:1px solid ${YELLOW};border-radius:999px;${type(800, 16, 1.2, YELLOW_INK)};text-decoration:none">${escapeHtml(label)}</a>
+</td></tr></table>`;
+}
+
+function jokeLines(joke) {
   const { setupLines, punchlineLines } = splitJoke(joke.text, joke.type);
-  const lines = (parts) => parts.map(escapeHtml).join("<br>");
-  return `<tr><td style="padding:14px 28px 6px">
-<div style="font:700 19px/1.3 ${FONT};color:#1c1c1e">${lines(setupLines)}</div>
-<div style="margin-top:10px"><span style="display:inline-block;padding:9px 14px;border-radius:14px;background:${theme.bg};color:${theme.ink};font:800 17px/1.3 ${FONT}">${lines(punchlineLines)}</span></div>
-<div style="margin-top:8px;font:600 13px/1.3 ${FONT}"><a href="${SITE}/j/${encodeURIComponent(id)}" style="color:#6e6e73">Send this one to someone &rarr;</a></div>
+  const html = (parts) => parts.map(escapeHtml).join("<br>");
+  return { setup: html(setupLines), punchline: html(punchlineLines), setupLines, punchlineLines };
+}
+
+/** @param pillKey a key of PILLS. @param id the joke's ID, or null for a joke with no page to link to */
+function jokeHtml(id, joke, pillKey) {
+  const { setup, punchline } = jokeLines(joke);
+  const pill = PILLS[pillKey] || PILLS.mr_funny;
+  return `<tr><td class="px" style="padding:16px 28px 4px">
+<div class="ink" style="${type(700, 19, 1.3, INK)}">${setup}</div>
+<table ${TABLE} style="margin-top:10px"><tr><td class="pill-${pillKey}" bgcolor="${pill.bg}" style="background:${pill.bg};border-radius:14px;padding:9px 14px;${type(800, 17, 1.3, pill.ink)}">${punchline}</td></tr></table>
+${id ? `<div class="quiet" style="padding:10px 0 6px;${type(600, 14, 1.3, QUIET)}"><a href="${SITE}/j/${encodeURIComponent(id)}" style="color:${QUIET}">Send this one to someone &rarr;</a></div>` : ""}
 </td></tr>`;
 }
 
 function jokeText(joke) {
-  const { setupLines, punchlineLines } = splitJoke(joke.text, joke.type);
+  const { setupLines, punchlineLines } = jokeLines(joke);
   return `${setupLines.join("\n")}\n  ${punchlineLines.join("\n  ")}`;
 }
 
 function sectionHeaderHtml(title, line, image) {
-  return `<tr><td style="padding:26px 28px 0">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-${image ? `<td style="padding-right:12px" valign="middle"><img src="${SITE}/img/${image}" width="44" height="44" alt="" style="display:block;border-radius:22px"></td>` : ""}
-<td valign="middle"><div style="font:800 17px/1.2 ${FONT};color:#1c1c1e">${escapeHtml(title)}</div>
-${line ? `<div style="font:500 14px/1.35 ${FONT};color:#6e6e73">${escapeHtml(line)}</div>` : ""}</td>
+  return `<tr><td class="px" style="padding:26px 28px 0">
+<table ${TABLE}><tr>
+${image ? `<td width="56" valign="middle"><img src="${SITE}/img/${image}" width="44" height="44" alt="" border="0" style="display:block;border-radius:22px"></td>` : ""}
+<td valign="middle"><h2 class="ink" style="margin:0;${type(800, 17, 1.2, INK)}">${escapeHtml(title)}</h2>
+${line ? `<div class="quiet" style="${type(500, 14, 1.4, QUIET)}">${escapeHtml(line)}</div>` : ""}</td>
 </tr></table></td></tr>`;
 }
 
@@ -289,18 +373,18 @@ function renderIssue(issue, jokesById, { unsubscribeUrl, postalAddress, note }) 
     text.push(`\n== ${theme.name} ==\n${line}\n`);
     for (const id of found) {
       const joke = jokesById.get(id);
-      if (!firstSetup) firstSetup = splitJoke(joke.text, joke.type).setupLines.join(" ");
-      html.push(jokeHtml(id, joke, theme));
+      if (!firstSetup) firstSetup = jokeLines(joke).setupLines.join(" ");
+      html.push(jokeHtml(id, joke, section.character));
       text.push(`${jokeText(joke)}\n`);
     }
   }
 
   const favorite = issue.favorite_id && jokesById.get(issue.favorite_id);
   if (favorite) {
-    const theme = CHARACTERS[favorite.character] || CHARACTERS.mr_funny;
-    const line = `Rated Funny by ${favorite.likes} people in the app. Told by ${theme.name}.`;
+    const teller = CHARACTERS[favorite.character] ? favorite.character : "mr_funny";
+    const line = `Rated Funny by ${favorite.likes} people in the app. Told by ${CHARACTERS[teller].name}.`;
     html.push(sectionHeaderHtml("The crowd favorite", line, null));
-    html.push(jokeHtml(issue.favorite_id, favorite, theme));
+    html.push(jokeHtml(issue.favorite_id, favorite, teller));
     text.push(`\n== The crowd favorite ==\n${line}\n\n${jokeText(favorite)}\n`);
   }
 
@@ -308,59 +392,55 @@ function renderIssue(issue, jokesById, { unsubscribeUrl, postalAddress, note }) 
   if (reader && reader.setup && reader.punchline) {
     const by = reader.name ? `Sent in by ${reader.name}.` : "Sent in by a reader.";
     const joke = { text: `${reader.setup}\n\n${reader.punchline}`, type: reader.type };
-    const lines = splitJoke(joke.text, joke.type);
     html.push(sectionHeaderHtml("From the readers", `${by} Think you can beat it? Hit reply.`, null));
-    html.push(`<tr><td style="padding:14px 28px 6px">
-<div style="font:700 19px/1.3 ${FONT};color:#1c1c1e">${lines.setupLines.map(escapeHtml).join("<br>")}</div>
-<div style="margin-top:10px"><span style="display:inline-block;padding:9px 14px;border-radius:14px;background:#1c1c1e;color:#ffffff;font:800 17px/1.3 ${FONT}">${lines.punchlineLines.map(escapeHtml).join("<br>")}</span></div>
-</td></tr>`);
+    html.push(jokeHtml(null, joke, "reader"));
     text.push(`\n== From the readers ==\n${by}\n\n${jokeText(joke)}\n`);
   }
 
   const appUrl = appStoreUrl(APP_STORE_CAMPAIGN);
   const signUpUrl = `${SITE}/newsletter`;
   const dateLine = `${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][weekday(issue.date)]}, ${longDate(issue.date)}`;
+  // Mail apps show what follows the preview text; the padding keeps the date line out of it
+  const preheaderPad = "&#847;&zwnj;&nbsp;".repeat(60);
 
   const document = `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
+${EMAIL_HEAD}
 <title>${escapeHtml(issue.subject)}</title>
 </head>
-<body style="margin:0;padding:0;background:#f4f1ea">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0">${escapeHtml(firstSetup)}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f1ea">
+<body class="page" style="margin:0;padding:0;background:${PAGE};-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%">
+<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;mso-hide:all">${escapeHtml(firstSetup)}${preheaderPad}</div>
+<table ${TABLE} width="100%" class="page" bgcolor="${PAGE}" style="background:${PAGE}">
 <tr><td align="center" style="padding:20px 12px">
-${note ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;margin-bottom:12px"><tr><td style="padding:14px 18px;border-radius:14px;background:#1c1c1e;color:#ffffff;font:500 14px/1.45 ${FONT}">${escapeHtml(note)}</td></tr></table>` : ""}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background:#ffffff;border-radius:22px;overflow:hidden">
-<tr><td style="padding:28px 28px 24px;background:#FDCA01;color:#2A1F00">
-<div style="font:700 13px/1.2 ${FONT};letter-spacing:.06em;text-transform:uppercase">${escapeHtml(dateLine)}</div>
-<div style="margin-top:6px;font:900 34px/1.05 ${FONT};letter-spacing:-.01em">${escapeHtml(NAME)}</div>
-<div style="margin-top:6px;font:600 15px/1.3 ${FONT}">from Mr. Funny and friends</div>
+${column(600, `${note ? `<table ${TABLE} width="100%" style="max-width:600px;margin-bottom:12px"><tr><td bgcolor="#157A45" style="padding:14px 18px;border-radius:14px;background:#157A45;${type(500, 14, 1.45, "#ffffff")}">${escapeHtml(note)}</td></tr></table>` : ""}
+<table ${TABLE} width="100%" class="card" bgcolor="#ffffff" style="max-width:600px;background:#ffffff;border-radius:22px;overflow:hidden">
+<tr><td class="px" bgcolor="${YELLOW}" style="padding:28px 28px 24px;background:${YELLOW};border-radius:22px 22px 0 0">
+<div style="${type(700, 13, 1.2, YELLOW_INK)};letter-spacing:.06em;text-transform:uppercase">${escapeHtml(dateLine)}</div>
+<h1 class="title" style="margin:6px 0 0;${type(900, 34, 1.05, YELLOW_INK)};letter-spacing:-.01em">${escapeHtml(NAME)}</h1>
+<div style="margin-top:6px;${type(600, 15, 1.3, YELLOW_INK)}">from Mr. Funny and friends</div>
 </td></tr>
-<tr><td style="padding:22px 28px 0;font:500 17px/1.45 ${FONT};color:#1c1c1e">${escapeHtml(issue.intro || "")}</td></tr>
+<tr><td class="px ink" style="padding:22px 28px 0;${type(500, 17, 1.5, INK)}">${escapeHtml(issue.intro || "")}</td></tr>
 ${html.join("\n")}
-<tr><td style="padding:30px 28px 0">
-<div style="padding:18px 20px;border-radius:16px;background:#f4f1ea">
-<div style="font:800 17px/1.25 ${FONT};color:#1c1c1e">Got a better one?</div>
-<div style="margin-top:4px;font:500 15px/1.45 ${FONT};color:#3a3a3c">Hit reply and tell us your joke. The best one gets a spot in next Sunday's issue.</div>
-</div></td></tr>
-<tr><td align="center" style="padding:24px 28px 8px">
-<a href="${escapeHtml(appUrl)}" style="display:inline-block;padding:14px 30px;border-radius:999px;background:#000000;color:#ffffff;font:800 16px/1 ${FONT};text-decoration:none">Get the app for more</a>
+<tr><td class="px" style="padding:28px 28px 0">
+<table ${TABLE} width="100%"><tr><td class="box" bgcolor="${PAGE}" style="padding:18px 20px;border-radius:16px;background:${PAGE}">
+<div class="ink" style="${type(800, 17, 1.25, INK)}">Got a better one?</div>
+<div class="ink" style="margin-top:4px;${type(500, 15, 1.5, INK)}">Hit reply and tell us your joke. The best one gets a spot in next Sunday's issue.</div>
+</td></tr></table></td></tr>
+<tr><td class="px" align="center" style="padding:24px 28px 8px">
+${buttonHtml("Get the app for more", appUrl)}
 </td></tr>
-<tr><td align="center" style="padding:6px 28px 28px;font:500 14px/1.45 ${FONT};color:#6e6e73">
-Did someone forward you this? <a href="${signUpUrl}" style="color:#1c1c1e;font-weight:700">Get your own copy</a>.
+<tr><td class="px quiet" align="center" style="padding:8px 28px 28px;${type(500, 14, 1.5, QUIET)}">
+Did someone forward you this? <a href="${signUpUrl}" style="color:${QUIET};font-weight:700">Get your own copy</a>.
 </td></tr>
 </table>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px">
-<tr><td align="center" style="padding:18px 20px;font:400 12px/1.6 ${FONT};color:#8a8a8e">
+<table ${TABLE} width="100%" style="max-width:600px">
+<tr><td class="quiet" align="center" style="padding:18px 20px;${type(400, 13, 1.7, QUIET)}">
 You get this email because you signed up for ${escapeHtml(NAME)} in the Mr. Funny Jokes app or at mrfunnyjokes.app.<br>
-<a href="${escapeHtml(unsubscribeUrl)}" style="color:#8a8a8e">Unsubscribe</a> &middot; <a href="${SITE}/privacy" style="color:#8a8a8e">Privacy</a><br>
+<a href="${escapeHtml(unsubscribeUrl)}" style="color:${QUIET}">Unsubscribe</a> &nbsp;&middot;&nbsp; <a href="${SITE}/privacy" style="color:${QUIET}">Privacy</a><br>
 Mr. Funny Jokes${postalAddress ? ` &middot; ${escapeHtml(postalAddress)}` : ""}
 </td></tr>
-</table>
+</table>`)}
 </td></tr>
 </table>
 </body>
@@ -384,16 +464,22 @@ Mr. Funny Jokes${postalAddress ? ` &middot; ${escapeHtml(postalAddress)}` : ""}
 function confirmationEmail(confirmUrl) {
   const subject = `One tap to get ${NAME}`;
   const html = `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
-<body style="margin:0;padding:0;background:#f4f1ea">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f1ea"><tr><td align="center" style="padding:20px 12px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;background:#ffffff;border-radius:22px;overflow:hidden">
-<tr><td style="padding:26px 28px;background:#FDCA01;color:#2A1F00;font:900 28px/1.1 ${FONT}">${escapeHtml(NAME)}</td></tr>
-<tr><td style="padding:24px 28px 0;font:500 17px/1.45 ${FONT};color:#1c1c1e">Knock, knock.<br>Who's there?<br>Email.<br>Email who?<br><b>Email you jokes every Sunday, if you tap this button.</b></td></tr>
-<tr><td style="padding:22px 28px 0"><a href="${escapeHtml(confirmUrl)}" style="display:inline-block;padding:14px 30px;border-radius:999px;background:#000000;color:#ffffff;font:800 16px/1 ${FONT};text-decoration:none">Yes, send me jokes</a></td></tr>
-<tr><td style="padding:18px 28px 28px;font:400 13px/1.5 ${FONT};color:#6e6e73">One email a week from Mr. Funny Jokes. If you didn't ask for this, do nothing and you won't hear from us again.</td></tr>
-</table></td></tr></table>
-</body></html>`;
+<html lang="en" dir="ltr">
+<head>
+${EMAIL_HEAD}
+<title>${escapeHtml(subject)}</title>
+</head>
+<body class="page" style="margin:0;padding:0;background:${PAGE};-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%">
+<table ${TABLE} width="100%" class="page" bgcolor="${PAGE}" style="background:${PAGE}"><tr><td align="center" style="padding:20px 12px">
+${column(520, `<table ${TABLE} width="100%" class="card" bgcolor="#ffffff" style="max-width:520px;background:#ffffff;border-radius:22px;overflow:hidden">
+<tr><td class="px" bgcolor="${YELLOW}" style="padding:26px 28px;background:${YELLOW};border-radius:22px 22px 0 0"><h1 style="margin:0;${type(900, 28, 1.1, YELLOW_INK)}">${escapeHtml(NAME)}</h1></td></tr>
+<tr><td class="px ink" style="padding:24px 28px 0;${type(500, 17, 1.5, INK)}">Knock, knock.<br>Who's there?<br>Email.<br>Email who?<br><b>Email you jokes every Sunday, if you tap this button.</b></td></tr>
+<tr><td class="px" style="padding:22px 28px 0">${buttonHtml("Yes, send me jokes", confirmUrl)}</td></tr>
+<tr><td class="px quiet" style="padding:18px 28px 28px;${type(400, 14, 1.5, QUIET)}">One email a week from Mr. Funny Jokes. If you didn't ask for this, do nothing and you won't hear from us again.</td></tr>
+</table>`)}
+</td></tr></table>
+</body>
+</html>`;
   const text = `Knock, knock.\nWho's there?\nEmail.\nEmail who?\nEmail you jokes every Sunday, if you open this link:\n\n${confirmUrl}\n\n` +
     "One email a week from Mr. Funny Jokes. If you didn't ask for this, do nothing and you won't hear from us again.";
   return { subject, html, text };
@@ -764,7 +850,15 @@ if (require.main === module) {
     fs.writeFileSync(out, email.html);
     console.log(`Subject: ${email.subject}\n`);
     console.log(email.text);
-    console.log(`\nWritten to ${out} (nothing was sent or saved)`);
+    console.log(`\nWritten to ${out} (nothing was saved)`);
+    const to = option("--to");
+    if (!to) return Promise.resolve();
+    // One real email, to look at in Gmail, Apple Mail and Outlook before the list gets it
+    const mailer = createSmtpMailer(() => ({
+      smtpUrl: process.env.NEWSLETTER_SMTP_URL,
+      from: process.env.NEWSLETTER_FROM || "Mr. Funny <jokes@mrfunnyjokes.app>",
+    }));
+    return mailer.send({ to, ...email, subject: `[Test] ${email.subject}` }).then(() => console.log(`Sent a test to ${to}`));
   };
 
   if (args.includes("--sample")) {
@@ -773,7 +867,10 @@ if (require.main === module) {
       id: joke.firestoreId, text: `${joke.setup}\n\n${joke.punchline}`, character: joke.character,
       tags: joke.tags, likes: joke.likes, type: joke.category === "Knock-Knock Jokes" ? "knock_knock" : undefined,
     }));
-    write(composeIssue(jokes, date), jokes);
+    write(composeIssue(jokes, date), jokes).catch((error) => {
+      console.error(error);
+      process.exit(1);
+    });
   } else {
     const { initializeApp, cert } = require("firebase-admin/app");
     const { getFirestore } = require("firebase-admin/firestore");
@@ -788,7 +885,7 @@ if (require.main === module) {
       .then(async (jokes) => {
         const { issue } = await ensureIssue(db, date, { dryRun: true, jokes });
         if (!issue) throw new Error("No usable jokes for an issue");
-        write(issue, jokes);
+        await write(issue, jokes);
         process.exit(0);
       })
       .catch((error) => {
