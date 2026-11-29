@@ -4,11 +4,14 @@ import AppIntents
 struct SettingsView: View {
     @ObservedObject var notificationManager = NotificationManager.shared
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(NewsletterService.signedUpKey) private var newsletterSignedUp = false
+    @State private var showingNewsletterSignup = false
 
     var body: some View {
         NavigationStack {
             List {
                 notificationSection
+                newsletterSection
                 siriSection
                 aboutSection
             }
@@ -22,6 +25,44 @@ struct SettingsView: View {
                     .fontWeight(.semibold)
                 }
             }
+            .sheet(isPresented: $showingNewsletterSignup) {
+                NewsletterSignupView(surface: "settings")
+            }
+        }
+    }
+
+    // MARK: - Newsletter Section
+
+    private var newsletterSection: some View {
+        Section {
+            Button {
+                HapticManager.shared.lightTap()
+                showingNewsletterSignup = true
+            } label: {
+                HStack {
+                    Label {
+                        Text("The Sunday Funnies")
+                    } icon: {
+                        Image(systemName: "envelope.fill")
+                            .foregroundStyle(.accessibleYellow)
+                    }
+                    Spacer()
+                    if newsletterSignedUp {
+                        Text("Signed up")
+                            .foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .foregroundStyle(.primary)
+        } header: {
+            Text("Weekly Email")
+        } footer: {
+            Text(newsletterSignedUp
+                 ? "Tap the button in the email we sent to confirm. To stop, use the unsubscribe link in any issue."
+                 : "A few jokes from each character, in your inbox every Sunday. Free.")
         }
     }
 

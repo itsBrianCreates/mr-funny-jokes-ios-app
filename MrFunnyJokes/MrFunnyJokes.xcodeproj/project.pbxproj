@@ -15,6 +15,8 @@
 		A10000000000000000000006 /* JokeCategory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* JokeCategory.swift */; };
 		A100000000000000000000F3 /* JokeTopic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000000000000000000F3 /* JokeTopic.swift */; };
 		A100000000000000000000F8 /* ReviewPromptService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000000000000000000F8 /* ReviewPromptService.swift */; };
+		E100000000000000000000A1 /* NewsletterService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E200000000000000000000A1 /* NewsletterService.swift */; };
+		E100000000000000000000A2 /* NewsletterSignupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E200000000000000000000A2 /* NewsletterSignupView.swift */; };
 		A100000000000000000000F4 /* TopicBrowseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000000000000000000F4 /* TopicBrowseView.swift */; };
 		A100000000000000000000F5 /* TopicDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000000000000000000F5 /* TopicDetailView.swift */; };
 		A100000000000000000000F6 /* JokeLinksRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000000000000000000F6 /* JokeLinksRow.swift */; };
@@ -123,6 +125,8 @@
 		A20000000000000000000006 /* JokeCategory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JokeCategory.swift; sourceTree = "<group>"; };
 		A200000000000000000000F3 /* JokeTopic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JokeTopic.swift; sourceTree = "<group>"; };
 		A200000000000000000000F8 /* ReviewPromptService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewPromptService.swift; sourceTree = "<group>"; };
+		E200000000000000000000A1 /* NewsletterService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewsletterService.swift; sourceTree = "<group>"; };
+		E200000000000000000000A2 /* NewsletterSignupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewsletterSignupView.swift; sourceTree = "<group>"; };
 		A200000000000000000000F4 /* TopicBrowseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicBrowseView.swift; sourceTree = "<group>"; };
 		A200000000000000000000F5 /* TopicDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicDetailView.swift; sourceTree = "<group>"; };
 		A200000000000000000000F6 /* JokeLinksRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JokeLinksRow.swift; sourceTree = "<group>"; };
@@ -301,6 +305,7 @@
 				A20000000000000000000020 /* JokeDetailSheet.swift */,
 				A20000000000000000000021 /* JokeOfTheDayView.swift */,
 				A20000000000000000000022 /* YouTubePromoCardView.swift */,
+				E200000000000000000000A2 /* NewsletterSignupView.swift */,
 				A200000000000000000000F7 /* JokeListDetailView.swift */,
 				F20000000000000000000001 /* SplashScreenView.swift */,
 			);
@@ -327,6 +332,7 @@
 				A20000000000000000000028 /* FirestoreService.swift */,
 				A200000000000000000000F2 /* JokeCatalogService.swift */,
 				A200000000000000000000F8 /* ReviewPromptService.swift */,
+				E200000000000000000000A1 /* NewsletterService.swift */,
 				F20000000000000000000002 /* NetworkMonitor.swift */,
 			);
 			path = Services;
@@ -561,6 +567,8 @@
 				A10000000000000000000006 /* JokeCategory.swift in Sources */,
 				A100000000000000000000F3 /* JokeTopic.swift in Sources */,
 				A100000000000000000000F8 /* ReviewPromptService.swift in Sources */,
+				E100000000000000000000A1 /* NewsletterService.swift in Sources */,
+				E100000000000000000000A2 /* NewsletterSignupView.swift in Sources */,
 				A100000000000000000000F4 /* TopicBrowseView.swift in Sources */,
 				A100000000000000000000F5 /* TopicDetailView.swift in Sources */,
 				A100000000000000000000F6 /* JokeLinksRow.swift in Sources */,

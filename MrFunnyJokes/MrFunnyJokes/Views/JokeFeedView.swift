@@ -14,6 +14,11 @@ struct JokeFeedView: View {
     /// Persistent state for YouTube promo dismissal
     @AppStorage("youtubePromoDismissed") private var youtubePromoDismissed = false
 
+    /// The weekly email card: closed with its X, or the sign-up was sent
+    @AppStorage(NewsletterService.promoDismissedKey) private var newsletterPromoDismissed = false
+    @AppStorage(NewsletterService.signedUpKey) private var newsletterSignedUp = false
+    @State private var showingNewsletterSignup = false
+
     /// Unique identifier for the top anchor - used for reliable scroll-to-top
     private let topAnchorID = "feed-top-anchor"
 
@@ -27,9 +32,16 @@ struct JokeFeedView: View {
         viewModel.selectedCategory == nil
     }
 
-    /// Show YouTube promo card only when viewing "All" jokes and not dismissed
+    /// Show the weekly email card only when viewing "All" jokes, until it is closed
+    /// or the sign-up is sent
+    private var showNewsletterPromo: Bool {
+        viewModel.selectedCategory == nil && !newsletterPromoDismissed && !newsletterSignedUp
+    }
+
+    /// Show YouTube promo card only when viewing "All" jokes and not dismissed.
+    /// The two promos share one slot: the weekly email goes first.
     private var showYouTubePromo: Bool {
-        viewModel.selectedCategory == nil && !youtubePromoDismissed
+        viewModel.selectedCategory == nil && !youtubePromoDismissed && !showNewsletterPromo
     }
 
     /// Show All-Time Top 10 carousel only when viewing "All" jokes
@@ -267,6 +279,22 @@ struct JokeFeedView: View {
                 )
             }
 
+            // Weekly email card, in the promo slot until it is closed or used
+            if showNewsletterPromo, !showsSkeleton {
+                NewsletterPromoCardView(
+                    onSignUp: { showingNewsletterSignup = true },
+                    onDismiss: {
+                        withAnimation(.easeInOut(duration: 0.3)) {
+                            newsletterPromoDismissed = true
+                        }
+                    }
+                )
+                .transition(.asymmetric(
+                    insertion: .opacity,
+                    removal: .opacity.combined(with: .scale(scale: 0.95))
+                ))
+            }
+
             // YouTube promo card (only when "All" is selected and not dismissed)
             if showYouTubePromo, !showsSkeleton {
                 YouTubePromoCardView(onDismiss: {
@@ -283,6 +311,11 @@ struct JokeFeedView: View {
         // The zero-height anchor still takes one row of spacing; take it back so the
         // characters sit right under the bar
         .padding(.top, -16)
+        // On the header, not the card: the card goes away once the sign-up is sent,
+        // and a sheet attached to it would close with it
+        .sheet(isPresented: $showingNewsletterSignup) {
+            NewsletterSignupView(surface: "home_card")
+        }
     }
 
     /// Full-width content below the joke grid

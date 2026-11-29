@@ -8,6 +8,8 @@
  * - triggerAggregation: HTTP endpoint for manual triggering
  * - pickDailyJoke: Scheduled function (daily at 3am ET), fills daily_jokes (see daily-joke.js)
  * - jokePage: the mrfunnyjokes.app website
+ * - newsletter: sign-up, confirm and unsubscribe for the weekly email (see newsletter.js)
+ * - sendNewsletter: Scheduled function (daily at 9am ET), drafts and sends the weekly email
  *
  * Rating logic:
  * - Ratings 4-5 = "hilarious"
@@ -288,3 +290,57 @@ exports.pickDailyJoke = onSchedule({
 // ============================================
 const { createHandler: createJokePageHandler } = require("./joke-page");
 exports.jokePage = onRequest({ memory: "256MiB", maxInstances: 10 }, createJokePageHandler(db));
+
+// ============================================
+// The Sunday Funnies, the weekly email (see newsletter.js)
+//
+// Settings, none of them in the code:
+//   firebase functions:secrets:set NEWSLETTER_SMTP_URL   smtps://user:password@host:465
+//   functions/.env  NEWSLETTER_FROM, NEWSLETTER_REPLY_TO, NEWSLETTER_POSTAL_ADDRESS
+// Until the postal address is set, issues are drafted and previewed but not sent.
+// ============================================
+const { defineSecret, defineString } = require("firebase-functions/params");
+const {
+  createHandler: createNewsletterHandler, createSmtpMailer, runNewsletter,
+} = require("./newsletter");
+
+const NEWSLETTER_SMTP_URL = defineSecret("NEWSLETTER_SMTP_URL");
+const NEWSLETTER_FROM = defineString("NEWSLETTER_FROM", { default: "Mr. Funny <jokes@mrfunnyjokes.app>" });
+// Replies (readers' jokes) and the Thursday preview go here
+const NEWSLETTER_REPLY_TO = defineString("NEWSLETTER_REPLY_TO", { default: "mrlearnfunnyjokes@gmail.com" });
+const NEWSLETTER_POSTAL_ADDRESS = defineString("NEWSLETTER_POSTAL_ADDRESS", { default: "" });
+
+const newsletterMailer = createSmtpMailer(() => ({
+  smtpUrl: NEWSLETTER_SMTP_URL.value(),
+  from: NEWSLETTER_FROM.value(),
+  replyTo: NEWSLETTER_REPLY_TO.value(),
+}));
+
+// Served through Firebase Hosting rewrites ("/newsletter" and "/newsletter/**")
+exports.newsletter = onRequest(
+  { memory: "256MiB", maxInstances: 5, secrets: [NEWSLETTER_SMTP_URL] },
+  createNewsletterHandler(db, newsletterMailer)
+);
+
+// Every morning: Sunday is the send, the other days pick up new subscribers and
+// anyone over one day's sending limit. No retry: a run that stopped half way is
+// finished by the next morning's, and nobody is sent an issue twice.
+exports.sendNewsletter = onSchedule({
+  schedule: "0 9 * * *",
+  timeZone: "America/New_York",
+  retryCount: 0,
+  memory: "256MiB",
+  timeoutSeconds: 540,
+  secrets: [NEWSLETTER_SMTP_URL]
+}, async () => {
+  try {
+    const result = await runNewsletter(db, newsletterMailer, {
+      ownerEmail: NEWSLETTER_REPLY_TO.value(),
+      postalAddress: NEWSLETTER_POSTAL_ADDRESS.value(),
+    });
+    logger.info("Newsletter run", result);
+  } catch (error) {
+    logger.error("Newsletter run failed", { error: error.message, stack: error.stack });
+    throw error;
+  }
+});

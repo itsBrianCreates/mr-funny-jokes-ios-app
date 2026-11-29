@@ -19,6 +19,8 @@
     ],
     "rewrites": [
       { "source": "/j/**", "function": "jokePage" },
+      { "source": "/newsletter", "function": "newsletter" },
+      { "source": "/newsletter/**", "function": "newsletter" },
       { "source": "/", "function": "jokePage" }
     ]
   }

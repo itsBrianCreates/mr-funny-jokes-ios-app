@@ -93,4 +93,21 @@ final class AnalyticsService {
             "positive_ratings": positiveRatings
         ])
     }
+
+    // MARK: - Newsletter Events
+
+    /// Log when the weekly email's sign-up sheet opens. Surface is "home_card" or "settings".
+    func logNewsletterSignupOpened(surface: String) {
+        Analytics.logEvent("newsletter_signup_opened", parameters: [
+            "surface": surface
+        ])
+    }
+
+    /// Log when a sign-up is sent (the confirmation email is on its way).
+    /// The address itself is never logged.
+    func logNewsletterSignupSent(surface: String) {
+        Analytics.logEvent("newsletter_signup_sent", parameters: [
+            "surface": surface
+        ])
+    }
 }
