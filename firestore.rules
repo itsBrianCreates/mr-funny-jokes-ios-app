@@ -1,22 +1,119 @@
 rules_version = '2';
 
+// What the app and the widget may do in Firestore. Nobody signs in, so these
+// rules cannot tell the app from anyone else who knows the project ID: they
+// allow exactly the reads and writes the shipped app versions make (1.0 on),
+// in the shape the app makes them, and nothing else.
+//
+// Scripts in scripts/ and the Cloud Functions use the Admin SDK, which these
+// rules do not bind. Anything not matched below is denied.
+//
+// Tests: tests/firestore-rules (npm test). Change the two together.
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // The weekly email's collections hold subscribers' email addresses. Only the
-    // Cloud Functions touch them (the Admin SDK is not bound by these rules), so
-    // the app, the widget and anyone else get nothing.
-    //
-    // Every other collection is still open to read and write, as it was before
-    // this file existed: the app writes ratings and counts straight to Firestore.
-    // Tightening that is a separate job.
-    match /{collection}/{document=**} {
-      allow read, write: if !(collection in [
-                              'newsletter_subscribers',
-                              'newsletter_issues',
-                              'newsletter_meta'
-                            ])
-                         && request.time < timestamp.date(2030, 1, 1);
+    // How far a write moves a number field. A missing field counts as 0.
+    function step(field) {
+      return request.resource.data.get(field, 0) - resource.data.get(field, 0);
+    }
+
+    // Likes and dislikes move by one either way (a vote, or taking it back)
+    // and never drop below zero.
+    function voteStepOk(field) {
+      return request.resource.data.get(field, 0) is int
+          && (step(field) == 0
+              || step(field) == 1
+              || (step(field) == -1 && request.resource.data[field] >= 0));
+    }
+
+    // The three rating fields move together: one more rating of 1 to 5, and
+    // the average recomputed from the new sum and count.
+    function ratingStepOk() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return !changed.hasAny(['rating_count', 'rating_sum', 'rating_avg'])
+          || (request.resource.data.rating_count is int
+              && request.resource.data.rating_sum is int
+              && step('rating_count') == 1
+              && step('rating_sum') >= 1
+              && step('rating_sum') <= 5
+              && request.resource.data.rating_avg is number
+              && math.abs(request.resource.data.rating_avg
+                          - float(request.resource.data.rating_sum)
+                            / float(request.resource.data.rating_count)) < 0.01);
+    }
+
+    // The joke catalog. Everyone reads it (the app, the widget over REST).
+    // Clients never create or delete a joke and never touch its text, tags,
+    // teller or dates: only the counters, one step at a time.
+    match /jokes/{jokeId} {
+      allow read: if true;
+      allow update: if request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['likes', 'dislikes', 'shares',
+                                   'rating_count', 'rating_sum', 'rating_avg'])
+                    && voteStepOk('likes')
+                    && voteStepOk('dislikes')
+                    && request.resource.data.get('shares', 0) is int
+                    && (step('shares') == 0 || step('shares') == 1)
+                    && ratingStepOk();
+      allow create, delete: if false;
+    }
+
+    // One document per device, joke and week, written when a joke is rated
+    // and rewritten if the rating changes that week. The Cloud Functions read
+    // them to build the Top 10; clients never read them (they hold device IDs).
+    function validRatingEvent(eventId) {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['joke_id', 'rating', 'device_id', 'week_id', 'timestamp'])
+          && data.keys().hasAll(['joke_id', 'rating', 'device_id', 'week_id', 'timestamp'])
+          && data.joke_id is string
+          && data.joke_id.matches('^[A-Za-z0-9_-]{1,64}$')
+          && data.device_id is string
+          && data.device_id.matches('^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$')
+          && data.week_id is string
+          && data.week_id.matches('^20[0-9]{2}-W[0-9]{2}$')
+          && data.rating is int
+          && data.rating >= 1
+          && data.rating <= 5
+          && data.timestamp == request.time
+          && eventId == data.device_id + '_' + data.joke_id + '_' + data.week_id
+          && exists(/databases/$(database)/documents/jokes/$(data.joke_id));
+    }
+
+    match /rating_events/{eventId} {
+      allow create, update: if validRatingEvent(eventId);
+      allow read, delete: if false;
+    }
+
+    // Written only by the Cloud Functions and scripts; the app just reads.
+    match /daily_jokes/{date} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /weekly_rankings/{rankingId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /characters/{characterId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // The weekly email's collections hold subscribers' email addresses. Only
+    // the Cloud Functions touch them. They would be denied anyway, as every
+    // unmatched path is; this is here so nobody opens them by accident.
+    match /newsletter_subscribers/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /newsletter_issues/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /newsletter_meta/{document=**} {
+      allow read, write: if false;
     }
   }
 }
