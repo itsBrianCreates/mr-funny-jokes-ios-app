@@ -1,0 +1,22 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // The weekly email's collections hold subscribers' email addresses. Only the
+    // Cloud Functions touch them (the Admin SDK is not bound by these rules), so
+    // the app, the widget and anyone else get nothing.
+    //
+    // Every other collection is still open to read and write, as it was before
+    // this file existed: the app writes ratings and counts straight to Firestore.
+    // Tightening that is a separate job.
+    match /{collection}/{document=**} {
+      allow read, write: if !(collection in [
+                              'newsletter_subscribers',
+                              'newsletter_issues',
+                              'newsletter_meta'
+                            ])
+                         && request.time < timestamp.date(2030, 1, 1);
+    }
+  }
+}
