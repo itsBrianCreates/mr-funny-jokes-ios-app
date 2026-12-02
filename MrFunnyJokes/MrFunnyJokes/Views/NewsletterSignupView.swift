@@ -112,13 +112,16 @@ struct NewsletterSignupView: View {
                             .tint(NewsletterStyle.buttonText)
                     }
                 }
-                .foregroundStyle(NewsletterStyle.buttonText)
+                // Not ready yet: a plain grey button, the system's own disabled look.
+                // A faded yellow turned muddy in dark mode and read as an error.
+                .foregroundStyle(canSend ? NewsletterStyle.buttonText : NewsletterStyle.disabledText)
                 .frame(maxWidth: .infinity, minHeight: 52)
-                .background(NewsletterStyle.button, in: RoundedRectangle(cornerRadius: 12))
+                .background(canSend ? NewsletterStyle.button : NewsletterStyle.disabledButton,
+                            in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.plain)
             .disabled(isSending || !canSend)
-            .opacity(canSend ? 1 : 0.45)
+            .animation(.easeOut(duration: 0.15), value: canSend)
 
             Text("One email a week. Unsubscribe anytime. [Privacy](https://mrfunnyjokes.app/privacy)")
                 .font(.footnote)
@@ -190,6 +193,10 @@ struct NewsletterSignupView: View {
 enum NewsletterStyle {
     static let button = Color(red: 0.99, green: 0.79, blue: 0)
     static let buttonText = Color(red: 0.16, green: 0.12, blue: 0)
+    /// A button that can't be pressed yet: neutral grey in light and dark, never a
+    /// faded version of its color
+    static let disabledButton = Color(.tertiarySystemFill)
+    static let disabledText = Color(.secondaryLabel)
 }
 
 /// The five tellers' pictures in an overlapped row

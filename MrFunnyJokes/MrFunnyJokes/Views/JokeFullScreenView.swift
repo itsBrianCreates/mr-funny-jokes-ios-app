@@ -685,7 +685,8 @@ private struct JokeFullScreenPage: View {
     /// Back and Next are just arrows. On a phone they are two wide buttons side by
     /// side, each half the row; on a wide window, round ones at the left and right
     /// edges. The two look the same: nothing on the screen is louder than the joke
-    /// and its punchline.
+    /// and its punchline. At the end of the list a button keeps its shape, fainter,
+    /// with a dimmed arrow: fading the whole button made it vanish in dark mode.
     private var nextButton: some View {
         Button {
             onNext?()
@@ -693,13 +694,12 @@ private struct JokeFullScreenPage: View {
             Image(systemName: "arrow.right")
                 .navButtonFrame(isWide: isWideLayout, size: Self.navButtonSize)
                 .font(.title3.weight(.bold))
-                .foregroundStyle(colors.text)
-                .background(colors.text.opacity(0.14), in: Capsule())
+                .foregroundStyle(colors.text.opacity(onNext == nil ? 0.35 : 1))
+                .background(colors.text.opacity(onNext == nil ? 0.06 : 0.14), in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(onNext == nil)
-        .opacity(onNext == nil ? 0.3 : 1)
         .accessibilityLabel("Next joke")
     }
 
@@ -709,14 +709,13 @@ private struct JokeFullScreenPage: View {
         } label: {
             Image(systemName: "arrow.left")
                 .font(.title3.weight(.bold))
-                .foregroundStyle(colors.text)
+                .foregroundStyle(colors.text.opacity(onPrevious == nil ? 0.35 : 1))
                 .navButtonFrame(isWide: isWideLayout, size: Self.navButtonSize)
-                .background(colors.text.opacity(0.14), in: Capsule())
+                .background(colors.text.opacity(onPrevious == nil ? 0.06 : 0.14), in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(onPrevious == nil)
-        .opacity(onPrevious == nil ? 0.3 : 1)
         .accessibilityLabel("Previous joke")
     }
 }
