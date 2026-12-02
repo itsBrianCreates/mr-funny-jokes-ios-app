@@ -155,6 +155,8 @@ struct MainContentView: View {
     @State private var searchNavigationPath = NavigationPath()
     @State private var showingSettings = false
     @State private var scrollToJokeOfTheDay = false
+    /// True once the Home feed has left the top; its title is only shown there
+    @State private var homeIsScrolled = false
     /// The joke shown full screen: the Joke of the Day (card, widget, notification)
     /// or a joke opened from a shared link
     @State private var fullScreenJoke: FullScreenJoke?
@@ -210,17 +212,20 @@ struct MainContentView: View {
                 openedJoke: presented.joke,
                 isJokeOfTheDay: presented.isJokeOfTheDay,
                 list: presented.list,
+                openedFrom: presented.openedFrom,
                 isDark: colorScheme == .dark
             )
         }
-        .environment(\.openFullScreenJoke, OpenFullScreenJokeAction { joke, isJokeOfTheDay, list in
-            fullScreenJoke = FullScreenJoke(joke: joke, isJokeOfTheDay: isJokeOfTheDay, list: list)
-        })
-        // Sheets presented from here open joke pages on Home.
-        // Each tab's stack replaces this with its own.
+        .environment(\.openFullScreenJoke, OpenFullScreenJokeAction { fullScreenJoke = $0 })
+        // A chip on the full screen joke closes it and opens that page in the tab
+        // the person is in. Each tab's stack replaces this with its own.
         .environment(\.openJokes, OpenJokesAction { destination in
-            selectedTab = .home
-            navigationPath.append(destination)
+            fullScreenJoke = nil
+            switch selectedTab {
+            case .home: navigationPath.append(destination)
+            case .me: meNavigationPath.append(destination)
+            case .search: searchNavigationPath.append(destination)
+            }
         })
         .environment(\.topicJokeCounts, topicJokeCounts)
         // Outermost so every tab, pushed screen and sheet sees it
@@ -338,12 +343,27 @@ struct MainContentView: View {
                 onCharacterTap: { character in
                     AnalyticsService.shared.logCharacterSelected(characterId: character.id)
                     navigationPath.append(character)
-                }
+                },
+                isScrolled: $homeIsScrolled
             )
+            // The title shows at the top of the feed and fades out on scroll,
+            // leaving only the filter: over a scrolling feed it told the reader
+            // nothing. Ours takes the system title's place in the bar (a principal
+            // item does that), so it can fade; the system one stays for VoiceOver.
             .navigationTitle(headerTitle)
-            // Small and in the bar: it only says which joke type is showing, and a
-            // large title pushed the characters and the joke of the day down
             .navigationBarTitleDisplayMode(.inline)
+            // No bar behind the title: the feed fades softly under the status bar
+            // and no line is drawn across it
+            .softTopScrollEdge()
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(headerTitle)
+                        .font(.headline)
+                        .opacity(homeIsScrolled ? 0 : 1)
+                        .animation(.easeOut(duration: 0.2), value: homeIsScrolled)
+                        .accessibilityHidden(true)
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     filterMenu
@@ -375,12 +395,20 @@ struct MainContentView: View {
                 }
             }
         } label: {
-            Image(systemName: jokeViewModel.selectedCategory == nil
-                  ? "line.3.horizontal.decrease.circle"
-                  : "line.3.horizontal.decrease.circle.fill")
-                .font(.title3)
-                .foregroundStyle(.primary)
+            if let category = jokeViewModel.selectedCategory, homeIsScrolled {
+                // A filter is on and the title has scrolled away: say which here
+                Label(category.rawValue, systemImage: "line.3.horizontal.decrease.circle.fill")
+                    .labelStyle(.titleAndIcon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            } else {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .font(.title3)
+                    .foregroundStyle(.primary)
+            }
         }
+        .accessibilityLabel("Filter jokes")
+        .accessibilityValue(jokeViewModel.selectedCategory?.rawValue ?? "All Jokes")
     }
 
     // MARK: - Me Tab

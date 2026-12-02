@@ -221,10 +221,13 @@ async function runAggregation() {
 }
 
 // ============================================
-// SCHEDULED FUNCTION: Daily at midnight ET
+// SCHEDULED FUNCTION: Every hour, on the hour
 // ============================================
 exports.aggregateRankings = onSchedule({
-  schedule: "0 0 * * *",           // Daily at midnight
+  // Hourly, so a vote moves the Top 10 within the hour and not the next day.
+  // Each run reads every rating event, so this is 24 times the reads of the old
+  // daily run: watch it as the collection grows.
+  schedule: "0 * * * *",
   timeZone: "America/New_York",    // Eastern Time
   retryCount: 3,                   // Retry on failure
   memory: "256MiB"                 // Sufficient for Firestore queries

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Jokes on the whole screen, one at a time. Swiping left, or Next, moves to the next
-/// joke and swiping right goes back; pulling down closes.
+/// Jokes on the whole screen, one at a time. Next joke, or swiping left, moves to the
+/// next joke; Back, or swiping right, goes back; pulling down closes.
 ///
 /// Opened from the Joke of the Day card, the widget, the daily notification, shared
 /// links (`mrfunnyjokes.app/j/<id>`) and "Open full screen" on any joke card.
@@ -13,6 +13,8 @@ struct JokeFullScreenView: View {
     /// The list the joke was opened from, which swiping moves through. Without one
     /// (Joke of the Day, widget, notification, shared link) the Home feed follows.
     var list: [Joke] = []
+    /// The page the joke was opened on, so its chips don't link back to that page
+    var openedFrom: JokeDestination? = nil
     /// The system appearance, passed in because this view hides the status bar and
     /// paints its own colors
     let isDark: Bool
@@ -39,25 +41,19 @@ struct JokeFullScreenView: View {
     }
 
     var body: some View {
-        ZStack {
-            ForEach(window, id: \.joke.id) { entry in
-                JokeFullScreenPage(
-                    viewModel: viewModel,
-                    openedJoke: entry.joke,
-                    isJokeOfTheDay: isJokeOfTheDay(entry.joke),
-                    isDark: isDark,
-                    onNext: entry.position < jokes.count - 1 ? { move(by: 1) } : nil,
-                    onPrevious: entry.position > 0 ? { move(by: -1) } : nil
-                )
-                .offset(x: CGFloat(entry.position - index) * pageWidth + dragOffset)
-                .accessibilityHidden(entry.position != index)
-            }
-        }
-        .background {
-            // The whole screen's width, safe area included: pages are painted edge to edge
-            Color.clear
-                .ignoresSafeArea()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+        GeometryReader { geometry in
+            // The whole screen's width, safe area included: pages are painted edge to
+            // edge, so that is how far apart they sit. The side safe area is read
+            // here, once, and ignored for everything inside. A page that reads it
+            // itself gets a different answer as it slides (the closed iPhone Duo's
+            // corner camera narrows one side only), which re-wrapped its text mid
+            // slide and let the next joke show at the right edge.
+            let insets = geometry.safeAreaInsets
+            let width = geometry.size.width + insets.leading + insets.trailing
+            pages(width: width, leadingInset: insets.leading, trailingInset: insets.trailing)
+                .frame(width: width)
+                .ignoresSafeArea(.container, edges: .horizontal)
+                .onChange(of: width, initial: true) { _, width in pageWidth = width }
         }
         .gesture(
             DragGesture(minimumDistance: 20)
@@ -88,8 +84,30 @@ struct JokeFullScreenView: View {
                 }
         )
         .statusBarHidden()
+        .environment(\.currentJokeDestination, openedFrom)
         .onAppear(perform: buildQueue)
         .accessibilityAction(.escape) { dismiss() }
+    }
+
+    /// The joke on screen with its neighbours a screen's width to each side
+    private func pages(width: CGFloat, leadingInset: CGFloat, trailingInset: CGFloat) -> some View {
+        ZStack {
+            ForEach(window, id: \.joke.id) { entry in
+                JokeFullScreenPage(
+                    viewModel: viewModel,
+                    openedJoke: entry.joke,
+                    isJokeOfTheDay: isJokeOfTheDay(entry.joke),
+                    isDark: isDark,
+                    isCurrent: entry.position == index,
+                    leadingInset: leadingInset,
+                    trailingInset: trailingInset,
+                    onNext: entry.position < jokes.count - 1 ? { move(by: 1) } : nil,
+                    onPrevious: entry.position > 0 ? { move(by: -1) } : nil
+                )
+                .offset(x: CGFloat(entry.position - index) * width + dragOffset)
+                .accessibilityHidden(entry.position != index)
+            }
+        }
     }
 
     private func isJokeOfTheDay(_ joke: Joke) -> Bool {
@@ -149,6 +167,12 @@ private struct JokeFullScreenPage: View {
     /// The system appearance, passed in because this view hides the status bar and
     /// paints its own colors
     let isDark: Bool
+    /// True for the joke on screen, false for the neighbours waiting at its sides
+    let isCurrent: Bool
+    /// The screen's side safe area (the closed iPhone Duo's corner camera), which
+    /// only the top buttons keep clear of
+    let leadingInset: CGFloat
+    let trailingInset: CGFloat
     /// Slides to the joke after this one; nil on the last
     let onNext: (() -> Void)?
     /// Slides back to the joke before this one; nil on the first
@@ -157,14 +181,28 @@ private struct JokeFullScreenPage: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isWideLayout) private var isWideLayout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openJokes) private var openJokes
+    @Environment(\.currentJokeDestination) private var currentDestination
 
     /// Setup type size. Grows with the reader's text size, then steps down to fit.
     @ScaledMetric(relativeTo: .largeTitle) private var typeSize: CGFloat = 46
 
     @State private var reveal: JokeReveal = .setup
+    /// The second beat of the reveal: a moment after the punchline lands, the
+    /// teller's name fades out and the chips fade in
+    @State private var hasSettled = false
+    /// The entrance, in two beats: the teller's picture pops in, then the joke
+    /// rises into place. The page's color and its buttons slide in with the swipe;
+    /// these wait until the page has landed.
+    @State private var tellerIsIn = false
+    @State private var jokeIsIn = false
+
+    /// Knock-knock: how many chat lines are out, whether the next one waits on the
+    /// reader's tap, and the knock that shakes the first bubble
+    @State private var chatLinesOut = 0
+    @State private var awaitsTap = true
+    @State private var knocks: CGFloat = 0
     @State private var showingStylePicker = false
-    @State private var pickerSurface: JokeShareService.Surface = .moreMenu
-    @State private var hintPulse = false
 
     private var joke: Joke {
         viewModel.joke(matching: openedJoke) ?? openedJoke
@@ -174,10 +212,10 @@ private struct JokeFullScreenPage: View {
 
     private var palette: JokePalette { .palette(for: joke.teller) }
 
-    /// Light: the character's color edge to edge. Dark: near black, with the
-    /// character's color kept for the punchline.
+    /// Light: the character's color edge to edge, with dark ink. Dark: near black,
+    /// with the character's color kept for the punchline.
     private var colors: JokeSurfaceColors {
-        (isDark ? ShareCardStyle.dark : ShareCardStyle.bigFace).colors(for: palette)
+        palette.fullScreenColors(isDark: isDark)
     }
 
     private var isFullyRevealed: Bool {
@@ -192,51 +230,99 @@ private struct JokeFullScreenPage: View {
 
                 // A camera in a corner (iPhone Duo, closed) makes the safe area
                 // narrower all the way down. Only the top buttons need to stay clear
-                // of it; the joke and the actions use the whole width.
+                // of it; the joke and the actions use the whole width, which is
+                // this view's width: the pager has already ignored the side safe area.
                 let insets = geometry.safeAreaInsets
-                let fullWidth = geometry.size.width + insets.leading + insets.trailing
+                let fullWidth = geometry.size.width
                 VStack(alignment: .leading, spacing: 0) {
                     topBar
                         // No status bar or notch above the buttons to space them
                         .padding(.top, insets.top < 20 ? 24 : 8)
-                        .padding(.leading, insets.leading)
-                        .padding(.trailing, insets.trailing)
+                        .padding(.leading, leadingInset)
+                        .padding(.trailing, trailingInset)
                     if isWideLayout {
-                        // A wide window (iPhone Duo, open): the joke is one column in
-                        // the middle of the screen, with the actions centered under it
+                        // A wide window (iPhone Duo, open) is short, so nothing is
+                        // stacked under the joke but the actions: Back and Next sit at
+                        // the left and right edges, under the thumbs of two hands, with
+                        // the joke one column between them
                         let width = Self.wideColumnWidth(in: fullWidth)
-                        VStack(alignment: .leading, spacing: 0) {
-                            labels
-                                .padding(.bottom, 18)
-                            fittedJoke(width: width)
+                        HStack(spacing: 0) {
+                            backButton
+                            VStack(spacing: 0) {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    // The joke is centered in the space above the chips
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        jokeOfTheDayLabel
+                                        fittedJoke(width: width)
+                                    }
+                                    .frame(maxHeight: .infinity)
+                                    .risingIn(jokeIsIn)
+                                    links
+                                        .padding(.vertical, 10)
+                                }
+                                .frame(maxWidth: width, alignment: .leading)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                // As wide as the joke's column, so the first button
+                                // lines up with the chips and the joke above it
+                                actionRow
+                                    .frame(maxWidth: width)
+                                    .padding(.bottom, 20)
+                            }
+                            nextButton
                         }
-                        .frame(maxWidth: width, alignment: .leading)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        actionRow
-                            .frame(maxWidth: .infinity)
                     } else {
-                        labels
-                            .padding(.top, 14)
-                            .padding(.bottom, 18)
+                        // Room for the teller's name under their picture
+                        Color.clear.frame(height: 36)
+                        jokeOfTheDayLabel
+                            .padding(.bottom, 6)
+                            .risingIn(jokeIsIn)
                         fittedJoke(width: fullWidth - 48)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .risingIn(jokeIsIn)
+                        links
+                            .padding(.top, 8)
+                            .padding(.bottom, 10)
                         actionRow
+                        HStack(spacing: 12) {
+                            backButton
+                            nextButton
+                        }
+                        .padding(.top, 10)
+                        .padding(.bottom, 8)
                     }
                 }
                 .padding(.horizontal, isWideLayout ? 32 : 24)
-                .ignoresSafeArea(.container, edges: .horizontal)
+                // The buttons, labels and chips stop growing at the first
+                // accessibility text size. Past that they overflowed their shapes and
+                // took the room the joke needs. The joke's own type (`typeSize`) is
+                // read outside this cap, so it keeps growing with the reader's setting.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             }
             .contentShape(Rectangle())
             .onTapGesture { revealNext() }
         }
         .fullScreenCover(isPresented: $showingStylePicker) {
-            ShareStylePickerView(joke: joke, surface: pickerSurface)
+            ShareStylePickerView(joke: joke, surface: .stylePicker)
         }
         .onAppear {
-            if !joke.hasPunchline { reveal = .all }
+            if !joke.hasPunchline {
+                reveal = .all
+                hasSettled = true
+            }
+            if let script = chatScript {
+                // Opens on the teller's first line: "Knock, knock."
+                chatLinesOut = script.firstIndex { $0.isReply } ?? script.count
+            }
+            if isCurrent { enter() }
             viewModel.refreshCounts(for: joke)
-            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-                hintPulse = true
+        }
+        .onChange(of: isCurrent) { _, isCurrent in
+            if isCurrent {
+                enter()
+            } else {
+                // Off screen now: ready to make its entrance again
+                tellerIsIn = false
+                jokeIsIn = false
             }
         }
         .accessibilityAction(named: "Show punchline") { revealNext() }
@@ -244,10 +330,96 @@ private struct JokeFullScreenPage: View {
         .accessibilityAction(named: "Previous joke") { onPrevious?() }
     }
 
+    // MARK: - Entrance
+
+    /// Plays when this joke becomes the one on screen. The joke is what the reader
+    /// came for, so it is in place under a fifth of a second after the page lands;
+    /// the picture's bounce finishes just behind it.
+    private func enter() {
+        guard !reduceMotion else {
+            tellerIsIn = true
+            jokeIsIn = true
+            return
+        }
+        withAnimation(.bouncy(duration: 0.26, extraBounce: 0.2)) { tellerIsIn = true }
+        withAnimation(.snappy(duration: 0.16).delay(0.02)) { jokeIsIn = true }
+        knock()
+    }
+
+    // MARK: - Knock-Knock
+
+    /// The joke as a back-and-forth, when it is a knock-knock with lines for the
+    /// person at the door. The reader plays that person: each tap says their line
+    /// ("Who's there?", "Dishes who?") and the teller answers by itself, so the
+    /// whole joke is two taps.
+    private var chatScript: [(text: String, isReply: Bool)]? {
+        guard joke.category == .knockKnock else { return nil }
+        let script = JokeArtwork.chatScript(for: joke)
+        return script.contains { $0.isReply } ? script : nil
+    }
+
+    /// Two thuds and two shakes of the first bubble, once the page has landed.
+    /// Only for a knock-knock nobody has answered yet.
+    private func knock() {
+        guard let script = chatScript, reveal != .all,
+              chatLinesOut <= (script.firstIndex { $0.isReply } ?? 0) else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.22))
+            guard isCurrent else { return }
+            HapticManager.shared.rigid()
+            if !reduceMotion {
+                withAnimation(.linear(duration: 0.34)) { knocks += 1 }
+            }
+            try? await Task.sleep(for: .seconds(0.17))
+            HapticManager.shared.rigid()
+        }
+    }
+
+    /// The same two words on every knock-knock, for both taps: the reader is
+    /// replying to the teller. Every other joke says "Tap for the punchline".
+    private var tapHintText: String {
+        chatScript == nil ? "Tap for the punchline" : "Tap to reply"
+    }
+
+    /// One tap of a knock-knock: the reader's line pops in, then the teller's
+    /// answer follows by itself. The last answer is the punchline.
+    private func sayNextLine(script: [(text: String, isReply: Bool)], pop: Animation) {
+        guard awaitsTap else { return }
+        guard let reply = script.indices.dropFirst(chatLinesOut).first(where: { script[$0].isReply }) else {
+            withAnimation(pop) {
+                chatLinesOut = script.count
+                reveal = .all
+            }
+            Task { @MainActor in await settle() }
+            return
+        }
+        // The answer runs up to the reader's next line, or to the end
+        let answerEnd = script.indices.dropFirst(reply + 1).first { script[$0].isReply } ?? script.count
+        awaitsTap = false
+        withAnimation(pop) { chatLinesOut = reply + 1 }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.4))
+            HapticManager.shared.mediumImpact()
+            let isLast = answerEnd == script.count
+            withAnimation(pop) {
+                chatLinesOut = answerEnd
+                if isLast { reveal = .all }
+            }
+            if isLast {
+                await settle()
+            } else {
+                awaitsTap = true
+            }
+        }
+    }
+
     // MARK: - Top
 
+    /// Close on the left, the teller's picture in the middle, Save on the right: one
+    /// button each side, so the row is balanced. Copy is not on this screen; it is
+    /// under press and hold on a joke card.
     private var topBar: some View {
-        HStack {
+        HStack(spacing: 10) {
             Button {
                 dismiss()
             } label: {
@@ -257,67 +429,106 @@ private struct JokeFullScreenPage: View {
 
             Spacer()
 
-            Menu {
-                JokeMoreMenuItems(
-                    joke: joke,
-                    onCreateImage: {
-                        pickerSurface = .moreMenu
-                        showingStylePicker = true
-                    },
-                    onCopy: { viewModel.copyJoke(joke) },
-                    onSave: { viewModel.saveJoke(joke) },
-                    onNotFunny: { viewModel.rateJoke(joke, rating: joke.userRating == 1 ? 0 : 1) }
-                )
+            Button {
+                viewModel.saveJoke(joke)
             } label: {
-                chromeIcon("ellipsis")
+                chromeIcon(joke.isSaved ? "bookmark.fill" : "bookmark")
             }
-            .accessibilityLabel("More")
+            .accessibilityLabel(joke.isSaved ? "Saved" : "Save")
+            .accessibilityAddTraits(joke.isSaved ? .isSelected : [])
+        }
+        .buttonStyle(.plain)
+        .overlay {
+            tellerPicture
+                .scaleEffect(tellerIsIn ? 1 : 0.4)
+                .opacity(tellerIsIn ? 1 : 0)
+        }
+        // Hangs under the row without taking space in it
+        .overlay(alignment: .bottom) {
+            tellerLabel
+                .alignmentGuide(.bottom) { $0[.top] - 7 }
+        }
+    }
+
+    /// The teller's name as a small caption under their picture. There when the
+    /// joke opens; it fades out a moment after the punchline lands, as the chips
+    /// fade in (`settle`). A joke with no punchline keeps it.
+    @ViewBuilder
+    private var tellerLabel: some View {
+        if let teller = joke.teller {
+            Text(teller.name)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(colors.text.opacity(0.85))
+                .lineLimit(1)
+                .fixedSize()
+                .opacity(joke.hasPunchline && hasSettled ? 0 : 1)
+                .opacity(jokeIsIn ? 1 : 0)
+                // The picture above already reads the name out
+                .accessibilityHidden(true)
         }
     }
 
     private func chromeIcon(_ systemName: String) -> some View {
         Image(systemName: systemName)
             .font(.body.weight(.bold))
+            .contentTransition(.symbolEffect(.replace))
             .foregroundStyle(colors.text)
             .frame(width: 44, height: 44)
             .background(colors.text.opacity(0.12), in: Circle())
     }
 
-    /// Who tells it: their picture, then the same lines as the Home card. The joke
-    /// of the day says so, with the teller and date under it in the quieter color;
-    /// any other joke just names its teller, in that quieter color.
-    private var labels: some View {
-        HStack(spacing: 10) {
-            if let teller = joke.teller {
-                Image(teller.imageName)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 32, height: 32)
-                    .clipShape(Circle())
-                    // The picture's own background is the page's color; the ring sets it apart
-                    .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                if isJokeOfTheDay {
-                    Text("Joke of the Day")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(colors.text)
-                    Text([joke.teller?.name, JokeOfTheDayView.todayString].compactMap { $0 }.joined(separator: " · "))
-                        .font(.footnote)
-                        .foregroundStyle(colors.text.opacity(0.7))
-                } else if let teller = joke.teller {
-                    Text(teller.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(colors.text.opacity(0.7))
+    /// Who tells it: just their picture, the size of the buttons beside it, in the
+    /// middle of the top row. No name and no line of its own above the joke: the
+    /// page's color and the face already say who it is.
+    ///
+    /// Tapping it closes this screen and opens the teller's page, unless the joke was
+    /// opened from that page.
+    @ViewBuilder
+    private var tellerPicture: some View {
+        if let teller = joke.teller {
+            let picture = Image(teller.imageName)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 44, height: 44)
+                .clipShape(Circle())
+                // No ring: the picture is lifted off the page by a soft shadow, a
+                // tight one for the edge and a wide one for the height
+                .shadow(color: .black.opacity(isDark ? 0.5 : 0.16), radius: 1.5, y: 1)
+                .shadow(color: .black.opacity(isDark ? 0.6 : 0.22), radius: 9, y: 5)
+            let name = isJokeOfTheDay ? "Joke of the Day, \(teller.name)" : teller.name
+            if let openJokes, currentDestination != .character(teller) {
+                Button {
+                    HapticManager.shared.lightTap()
+                    AnalyticsService.shared.logCharacterSelected(characterId: teller.id)
+                    openJokes(.character(teller))
+                } label: {
+                    picture
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(name)
+                .accessibilityHint("Opens more jokes from \(teller.name)")
+            } else {
+                picture
+                    .accessibilityElement()
+                    .accessibilityLabel(name)
             }
-            .lineLimit(1)
         }
-        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Joke
+
+    /// "Joke of the Day", small, over the joke it describes. It is a line of the
+    /// joke, not of the header, so the header is the same for every joke.
+    @ViewBuilder
+    private var jokeOfTheDayLabel: some View {
+        if isJokeOfTheDay {
+            Text("Joke of the Day")
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(colors.text.opacity(0.85))
+                // The teller's picture already reads this out
+                .accessibilityHidden(true)
+        }
+    }
 
     /// The joke at the largest type that fits; one too long for the screen scrolls
     private func fittedJoke(width: CGFloat) -> some View {
@@ -336,9 +547,9 @@ private struct JokeFullScreenPage: View {
         }
     }
 
-    /// Wide windows: lines of a readable length
+    /// Wide windows: lines of a readable length, clear of Back and Next at the edges
     private static func wideColumnWidth(in width: CGFloat) -> CGFloat {
-        min(width * 0.7, 700)
+        min(width * 0.7, 700, width - 2 * (32 + Self.navButtonSize + 24))
     }
 
     private func artwork(size: CGFloat) -> some View {
@@ -347,58 +558,97 @@ private struct JokeFullScreenPage: View {
             colors: colors,
             size: size,
             reveal: joke.hasPunchline ? reveal : .all,
-            showsAvatars: true,
-            pillShadow: false
+            // No picture beside the bubbles: the teller is at the top of the screen,
+            // and the bubbles get the width
+            showsAvatars: false,
+            pillShadow: false,
+            // Where the next line is about to land. Not while the teller is answering.
+            showsTapHint: awaitsTap,
+            tapHintText: tapHintText,
+            visibleChatLines: chatScript == nil ? nil : chatLinesOut
         )
-        .overlay(alignment: .bottomLeading) {
-            if !isFullyRevealed && reveal == .setup {
-                tapHint
-            }
-        }
-    }
-
-    /// Sits where the punchline is about to appear
-    private var tapHint: some View {
-        Label("Tap for the punchline", systemImage: "hand.tap.fill")
-            .font(.title3.weight(.bold))
-            .foregroundStyle(colors.text)
-            .opacity(reduceMotion ? 0.75 : (hintPulse ? 0.9 : 0.45))
-            .transition(.opacity)
-            .accessibilityHidden(true)
+        .modifier(KnockShake(knocks: knocks))
     }
 
     private func revealNext() {
         guard !isFullyRevealed else { return }
-        let pop: Animation = reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.58)
+        // A short spring with a clear overshoot: the punchline lands in a quarter of
+        // a second and still bounces. (`.snappy` is as quick but has almost no
+        // bounce; the default `.bouncy` takes half a second.)
+        let pop: Animation = reduceMotion ? .easeOut(duration: 0.15) : .bouncy(duration: 0.25, extraBounce: 0.12)
+        guard chatScript == nil || awaitsTap else { return }
         HapticManager.shared.mediumImpact()
         viewModel.markJokeViewed(joke)
 
-        // A knock-knock answers the door first, then delivers
-        let hasReplyStep = joke.category == .knockKnock && joke.punchlineLines.count > 1 && reveal == .setup
-        if hasReplyStep {
-            withAnimation(pop) { reveal = .reply }
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(0.65))
-                HapticManager.shared.mediumImpact()
-                withAnimation(pop) { reveal = .all }
-            }
+        if let script = chatScript {
+            sayNextLine(script: script, pop: pop)
         } else {
             withAnimation(pop) { reveal = .all }
+            Task { @MainActor in await settle() }
         }
     }
 
-    // MARK: - Laugh, Share, Image, Next
+    /// The punchline lands alone: it is what the tap was for. Once it has, the
+    /// teller's name fades out and the chips fade in together, with a plain fade
+    /// so they don't compete with it.
+    private func settle() async {
+        try? await Task.sleep(for: .seconds(0.45))
+        withAnimation(.easeInOut(duration: 0.3)) { hasSettled = true }
+    }
 
+    // MARK: - More Like This
+
+    /// Teller, joke type and topics as chips; each closes this screen and opens that
+    /// page of jokes. Hidden until the punchline is out, since a topic can give it
+    /// away, but its space is kept so nothing moves on reveal.
+    private var links: some View {
+        // Chips take the punchline's colors. In light mode the white is at 80%, so
+        // the character's color tints them and they sit behind the punchline; in
+        // dark they are the character's color with the ink.
+        JokeLinksRow(
+            joke: joke,
+            tint: colors.text,
+            chipFill: isDark ? colors.pill : colors.pill.opacity(Self.chipWhiteOpacity),
+            chipText: colors.pillText
+        )
+            .opacity(hasSettled ? 1 : 0)
+            .allowsHitTesting(hasSettled)
+            .accessibilityHidden(!hasSettled)
+    }
+
+    // MARK: - Funny, Not funny, Share, Image
+
+    /// Both votes with their counts, then the two ways to send the joke, each a
+    /// round button with its count or name under it. They are spread edge to edge:
+    /// the first lines up with the chips and Back on the left, the last with the
+    /// end of Next on the right, whatever the screen's width. Save is at the top right.
     private var actionRow: some View {
         let counts = viewModel.counts(for: joke)
+        let circle = colors.text.opacity(0.12)
         return HStack(spacing: 0) {
             LaughButton(
                 isOn: joke.userRating == 5,
                 label: JokeEngagement.compact(counts.laughs),
-                tint: colors.text
+                tint: colors.text,
+                circle: circle
             ) { isOn in
                 viewModel.laugh(joke, isOn: isOn, surface: surface.rawValue)
             }
+
+            Spacer(minLength: 8)
+
+            HorribleButton(
+                isOn: joke.userRating == 1,
+                label: JokeEngagement.compact(counts.horribles),
+                tint: colors.text,
+                isInline: false,
+                circle: circle
+            ) {
+                HapticManager.shared.selection()
+                viewModel.toggleNotFunny(joke, surface: surface.rawValue)
+            }
+
+            Spacer(minLength: 8)
 
             Button {
                 JokeShareService.shared.share(joke, from: surface)
@@ -406,31 +656,99 @@ private struct JokeFullScreenPage: View {
                 StackedActionLabel(
                     systemImage: "square.and.arrow.up",
                     label: JokeEngagement.compact(counts.shares),
-                    tint: colors.text
+                    tint: colors.text,
+                    circle: circle
                 )
             }
-            .buttonStyle(.plain)
             .accessibilityLabel("Share")
+            .accessibilityValue("\(counts.shares) shares")
+
+            Spacer(minLength: 8)
 
             Button {
-                pickerSurface = .stylePicker
+                HapticManager.shared.lightTap()
                 showingStylePicker = true
             } label: {
-                StackedActionLabel(systemImage: "photo", label: "Image", tint: colors.text)
-            }
-            .buttonStyle(.plain)
-
-            // The visible way to the next joke; swiping left does the same
-            if let onNext {
-                Button(action: onNext) {
-                    StackedActionLabel(systemImage: "arrow.right", label: "Next", tint: colors.text)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Next joke")
+                StackedActionLabel(systemImage: "photo", label: "Image", tint: colors.text, circle: circle)
             }
         }
-        .padding(.bottom, isWideLayout ? 20 : 6)
-        .frame(maxWidth: isWideLayout ? 520 : .infinity)
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Back and Next
+
+    private static let navButtonSize: CGFloat = 56
+
+    /// How white a chip is in light mode
+    private static let chipWhiteOpacity: Double = 0.8
+
+    /// Back and Next are just arrows. On a phone they are two wide buttons side by
+    /// side, each half the row; on a wide window, round ones at the left and right
+    /// edges. The two look the same: nothing on the screen is louder than the joke
+    /// and its punchline.
+    private var nextButton: some View {
+        Button {
+            onNext?()
+        } label: {
+            Image(systemName: "arrow.right")
+                .navButtonFrame(isWide: isWideLayout, size: Self.navButtonSize)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(colors.text)
+                .background(colors.text.opacity(0.14), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(onNext == nil)
+        .opacity(onNext == nil ? 0.3 : 1)
+        .accessibilityLabel("Next joke")
+    }
+
+    private var backButton: some View {
+        Button {
+            onPrevious?()
+        } label: {
+            Image(systemName: "arrow.left")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(colors.text)
+                .navButtonFrame(isWide: isWideLayout, size: Self.navButtonSize)
+                .background(colors.text.opacity(0.14), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(onPrevious == nil)
+        .opacity(onPrevious == nil ? 0.3 : 1)
+        .accessibilityLabel("Previous joke")
+    }
+}
+
+/// Two quick shakes side to side for each knock
+private struct KnockShake: GeometryEffect {
+    var knocks: CGFloat
+
+    var animatableData: CGFloat {
+        get { knocks }
+        set { knocks = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 6 * sin(knocks * .pi * 4), y: 0))
+    }
+}
+
+private extension View {
+    /// A round button on a wide window; half the row on a phone
+    @ViewBuilder
+    func navButtonFrame(isWide: Bool, size: CGFloat) -> some View {
+        if isWide {
+            frame(width: size, height: size)
+        } else {
+            frame(maxWidth: .infinity, minHeight: size)
+        }
+    }
+
+    /// Comes up a short way into its place as it fades in
+    func risingIn(_ isIn: Bool) -> some View {
+        offset(y: isIn ? 0 : 12).opacity(isIn ? 1 : 0)
     }
 }
 
@@ -442,17 +760,20 @@ struct FullScreenJoke: Identifiable {
     let isJokeOfTheDay: Bool
     /// The list it was opened from, to swipe through
     var list: [Joke] = []
+    /// The page it was opened on
+    var openedFrom: JokeDestination? = nil
 
     var id: UUID { joke.id }
 }
 
 /// Opens a joke full screen over whatever is showing. Set once in `MainContentView`.
 struct OpenFullScreenJokeAction {
-    let action: (Joke, Bool, [Joke]) -> Void
+    let action: (FullScreenJoke) -> Void
 
-    /// `list` is the list the joke is in, which swiping then moves through
-    func callAsFunction(_ joke: Joke, isJokeOfTheDay: Bool = false, list: [Joke] = []) {
-        action(joke, isJokeOfTheDay, list)
+    /// `list` is the list the joke is in, which swiping then moves through; `from`
+    /// is the page that list is on (`\.currentJokeDestination`)
+    func callAsFunction(_ joke: Joke, isJokeOfTheDay: Bool = false, list: [Joke] = [], from page: JokeDestination? = nil) {
+        action(FullScreenJoke(joke: joke, isJokeOfTheDay: isJokeOfTheDay, list: list, openedFrom: page))
     }
 }
 

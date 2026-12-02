@@ -11,6 +11,8 @@ struct LaughButton: View {
     var tint: Color = .primary
     /// Icon and count side by side, for the bottom row of a card
     var isInline = false
+    /// Draws the icon in a round button of this color, with the count under it
+    var circle: Color? = nil
     /// Called with the new state
     let onToggle: (_ isOn: Bool) -> Void
 
@@ -52,6 +54,7 @@ struct LaughButton: View {
                 .background {
                     LaughBurst(trigger: burstCount)
                 }
+                .circled(circle)
 
                 Text(label)
                     .font(StackedActionLabel.countFont(isInline: isInline).weight(isOn ? .bold : .semibold))
@@ -61,7 +64,7 @@ struct LaughButton: View {
                     .foregroundStyle(isOn && isInline ? FaceIcon.laughTint : tint)
             }
             .foregroundStyle(tint)
-            .actionHitArea(isInline: isInline)
+            .actionHitArea(isInline: isInline, isCircled: circle != nil)
         }
         .buttonStyle(.plain)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: isOn)
@@ -136,13 +139,17 @@ struct LaughBurst: View {
 
 // MARK: - Horrible Button
 
-/// The Horrible rating on a feed card: an outline frown until tapped, then a red
-/// frowning face that wobbles into place. Tapping again takes the vote back.
+/// The Horrible rating: an outline frown until tapped, then a red frowning face that
+/// wobbles into place. Tapping again takes the vote back.
 struct HorribleButton: View {
     let isOn: Bool
     /// The Horrible count
     let label: String
     var tint: Color = .primary
+    /// Icon and count side by side, for the bottom row of a card
+    var isInline = true
+    /// Draws the icon in a round button of this color, with the count under it
+    var circle: Color? = nil
     let onToggle: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -158,29 +165,34 @@ struct HorribleButton: View {
                 wobble = false
             }
         } label: {
-            let iconHeight = StackedActionLabel.iconHeight(isInline: true)
-            HStack(spacing: 5) {
+            let iconHeight = StackedActionLabel.iconHeight(isInline: isInline)
+            let layout = StackedActionLabel.layout(isInline: isInline)
+            layout {
                 ZStack {
                     if isOn {
                         FaceIcon(mood: .frown, isFilled: true)
+                            .frame(width: iconHeight, height: iconHeight)
                             .transition(.scale(scale: 0.4).combined(with: .opacity))
                     } else {
                         FaceIcon(mood: .frown)
+                            .frame(width: iconHeight, height: iconHeight)
                             .transition(.opacity)
                     }
                 }
-                .frame(width: iconHeight, height: iconHeight)
+                .frame(width: isInline ? iconHeight : nil, height: isInline ? iconHeight : 28)
                 .scaleEffect(wobble ? 1.35 : 1)
                 .rotationEffect(.degrees(wobble ? -20 : 0))
+                .circled(circle)
 
                 Text(label)
-                    .font(StackedActionLabel.countFont(isInline: true).weight(isOn ? .bold : .semibold))
+                    .font(StackedActionLabel.countFont(isInline: isInline).weight(isOn ? .bold : .semibold))
                     .monospacedDigit()
                     .contentTransition(.numericText())
-                    .foregroundStyle(isOn ? FaceIcon.horribleTint : tint)
+                    // On a card the count takes the face's color once it's lit
+                    .foregroundStyle(isOn && isInline ? FaceIcon.horribleTint : tint)
             }
             .foregroundStyle(tint)
-            .actionHitArea(isInline: true)
+            .actionHitArea(isInline: isInline, isCircled: circle != nil)
         }
         .buttonStyle(.plain)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: isOn)
@@ -318,6 +330,11 @@ struct StackedActionLabel: View {
     let label: String
     var tint: Color = .primary
     var isInline = false
+    /// Draws the icon in a round button of this color, with the label under it
+    var circle: Color? = nil
+
+    /// The round button's size, for rows that use `circle`
+    static let circleSize: CGFloat = 52
 
     /// Height every icon in the row is drawn at, the laughing face included
     static let iconHeight: CGFloat = 23
@@ -350,24 +367,45 @@ struct StackedActionLabel: View {
                 .fontWeight(.medium)
                 .frame(width: glyphHeight - 2, height: glyphHeight)
                 .frame(height: isInline ? iconHeight : 28)
+                .circled(circle)
             if !(isInline && label.isEmpty) {
                 Text(label)
                     .font(Self.countFont(isInline: isInline).weight(.semibold))
                     .monospacedDigit()
                     .contentTransition(.numericText())
+                    // A word label ("Image") shrinks before it would break in two
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
         }
         .foregroundStyle(tint)
-        .actionHitArea(isInline: isInline)
+        .actionHitArea(isInline: isInline, isCircled: circle != nil)
     }
 }
 
 private extension View {
     /// Stacked buttons share the row's width; inline ones are as wide as their content,
     /// never smaller than 44 by 44
+    /// Centers the icon in a round button of `color`; nothing when nil
     @ViewBuilder
-    func actionHitArea(isInline: Bool) -> some View {
-        if isInline {
+    func circled(_ color: Color?) -> some View {
+        if let color {
+            frame(width: StackedActionLabel.circleSize, height: StackedActionLabel.circleSize)
+                .background(color, in: Circle())
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func actionHitArea(isInline: Bool, isCircled: Bool = false) -> some View {
+        if isCircled {
+            // As wide as its circle, so a row can line the first and last one up
+            // with the edges of what is above and below it
+            self
+                .frame(minWidth: StackedActionLabel.circleSize)
+                .contentShape(Rectangle())
+        } else if isInline {
             self
                 .padding(.horizontal, 9)
                 .frame(minWidth: 44, minHeight: 44)
@@ -515,15 +553,13 @@ struct JokeMoreMenuItems: View {
 
 // MARK: - Card Menu
 
-/// Press and hold a joke card: share its image, pick a style, open it full screen,
-/// copy or save, without opening the joke sheet first.
+/// Press and hold a joke card: share its image, pick a style, copy or save, without
+/// opening the joke first. Last is the joke's ID, for looking it up in Firestore.
 private struct JokeCardMenu: ViewModifier {
     let joke: Joke
     let onCopy: () -> Void
     let onSave: () -> Void
 
-    @Environment(\.openFullScreenJoke) private var openFullScreenJoke
-    @Environment(\.jokePagingList) private var pagingList
     @State private var showingStylePicker = false
 
     func body(content: Content) -> some View {
@@ -539,19 +575,21 @@ private struct JokeCardMenu: ViewModifier {
                 } label: {
                     Label("Image", systemImage: "photo")
                 }
-                if let openFullScreenJoke {
-                    Button {
-                        openFullScreenJoke(joke, list: pagingList)
-                    } label: {
-                        Label("Open full screen", systemImage: "arrow.up.left.and.arrow.down.right")
-                    }
-                }
                 Divider()
                 Button(action: onCopy) {
                     Label("Copy joke", systemImage: "doc.on.doc")
                 }
                 Button(action: onSave) {
                     Label(joke.isSaved ? "Saved" : "Save", systemImage: joke.isSaved ? "bookmark.fill" : "bookmark")
+                }
+                if let jokeId = joke.firestoreId {
+                    Divider()
+                    Button {
+                        UIPasteboard.general.string = jokeId
+                        HapticManager.shared.success()
+                    } label: {
+                        Label("Copy joke ID", systemImage: "number")
+                    }
                 }
             }
             .fullScreenCover(isPresented: $showingStylePicker) {

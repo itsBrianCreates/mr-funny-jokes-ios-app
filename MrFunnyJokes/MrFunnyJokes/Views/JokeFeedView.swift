@@ -4,6 +4,8 @@ struct JokeFeedView: View {
     @ObservedObject var viewModel: JokeViewModel
     @StateObject private var rankingsViewModel = AllTimeRankingsViewModel()
     let onCharacterTap: (JokeCharacter) -> Void
+    /// Set true once the feed has scrolled off its top, for the title in the bar
+    var isScrolled: Binding<Bool> = .constant(false)
 
     /// State for navigating to All-Time Top 10 detail view
     @State private var allTimeTopTenDestination: RankingType?
@@ -82,20 +84,17 @@ struct JokeFeedView: View {
     /// instead of snapping to the first joke card.
     @State private var isNearTop = true
 
+    /// True once the feed has scrolled far enough to fade the pinned characters out
+    @State private var charactersAreCovered = false
+
     /// Where the reader settled after their last scroll. Captured only when a scroll comes
     /// to rest, because a resize rewrites `scrollPosition` from the stale raw offset before
     /// the width-change handler runs.
     @State private var readingAnchorId: UUID?
 
-    /// Joke shown in the detail pane or sheet. Stored as an ID so ratings and saves
-    /// always read fresh view-model data.
-    @State private var selectedJokeId: UUID?
-
     var body: some View {
         ScrollViewReader { proxy in
-            JokeListDetailView(viewModel: viewModel, selectedJokeId: $selectedJokeId) { isSplit in
-                feedScrollView(proxy: proxy, isSplit: isSplit)
-            }
+            feedScrollView(proxy: proxy)
             .environment(\.jokePagingList, feedJokes)
             .navigationDestination(item: $allTimeTopTenDestination) { type in
                 AllTimeTopTenDetailView(
@@ -108,7 +107,7 @@ struct JokeFeedView: View {
     }
 
     /// The scrolling feed: full-width header, joke grid, footer
-    private func feedScrollView(proxy: ScrollViewProxy, isSplit: Bool) -> some View {
+    private func feedScrollView(proxy: ScrollViewProxy) -> some View {
         ScrollView {
             LazyVGrid(columns: feedColumns, spacing: 16) {
                 Section {
@@ -127,16 +126,13 @@ struct JokeFeedView: View {
                     ForEach(feedJokes) { joke in
                         JokeCardView(
                             joke: joke,
-                            isCopied: viewModel.copiedJokeId == joke.id,
-                            onShare: { viewModel.shareJoke(joke) },
                             onCopy: { viewModel.copyJoke(joke) },
                             onRate: { rating in viewModel.rateJoke(joke, rating: rating) },
                             onSave: { viewModel.saveJoke(joke) },
                             onView: { viewModel.markJokeViewed(joke) },
                             counts: viewModel.counts(for: joke),
                             onLaugh: { isOn in viewModel.laugh(joke, isOn: isOn, surface: "feed_card") },
-                            onSelect: { selectedJokeId = joke.id },
-                            isSelected: isSplit && selectedJokeId == joke.id
+                            onNotFunny: { viewModel.toggleNotFunny(joke, surface: "feed_card") }
                         )
                         .onAppear {
                             // Track impression for feed freshness
@@ -144,7 +140,7 @@ struct JokeFeedView: View {
                         }
                     }
                 } header: {
-                    feedHeader(isSplit: isSplit)
+                    feedHeader
                 } footer: {
                     feedFooter
                 }
@@ -153,6 +149,7 @@ struct JokeFeedView: View {
             .padding(.horizontal)
             .padding(.top, 8)
             .padding(.bottom, 16)
+            .coordinateSpace(.named(PinnedBehindFeed.feedSpace))
         }
         .scrollDisabled(showsSkeleton)
         .scrollPosition($scrollPosition, anchor: .top)
@@ -160,6 +157,16 @@ struct JokeFeedView: View {
             geometry.contentOffset.y + geometry.contentInsets.top < 200
         } action: { _, nearTop in
             isNearTop = nearTop
+        }
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top > 70
+        } action: { _, covered in
+            charactersAreCovered = covered
+        }
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top > 12
+        } action: { _, scrolled in
+            isScrolled.wrappedValue = scrolled
         }
         .onScrollPhaseChange { oldPhase, newPhase in
             // Only user-driven scrolls move the anchor; resizes and programmatic
@@ -183,8 +190,10 @@ struct JokeFeedView: View {
             }
         }
         .refreshable {
-            // Full reset per CONTEXT.md
+            // Full reset per CONTEXT.md, and the Top 10 with it
+            async let rankings: Void = rankingsViewModel.refresh()
             await viewModel.refresh()
+            await rankings
             // Scroll to top after refresh - delay needed for SwiftUI refresh animation to complete
             try? await Task.sleep(for: .milliseconds(100))
             withAnimation(.easeOut(duration: 0.2)) {
@@ -219,8 +228,7 @@ struct JokeFeedView: View {
     }
 
     /// Full-width content above the joke grid
-    @ViewBuilder
-    private func feedHeader(isSplit: Bool) -> some View {
+    private var feedHeader: some View {
         VStack(spacing: 16) {
             // Invisible top anchor for reliable scroll-to-top
             Color.clear
@@ -236,6 +244,11 @@ struct JokeFeedView: View {
             // Character carousel (only when "All" is selected)
             if showCharacterCarousel {
                 CharacterCarouselView(onCharacterTap: onCharacterTap)
+                    .modifier(PinnedBehindFeed())
+                    // Once faded they are still there behind the cards; a tap in
+                    // the gap between two cards must not open a character
+                    .allowsHitTesting(!charactersAreCovered)
+                    .accessibilityHidden(charactersAreCovered)
             }
 
             // Joke of the Day hero section (only when "All" is selected)
@@ -253,7 +266,7 @@ struct JokeFeedView: View {
                     onShare: { viewModel.shareJoke(jokeOfTheDay, from: .homeCard) },
                     onCopy: { viewModel.copyJoke(jokeOfTheDay) },
                     onSave: { viewModel.saveJoke(jokeOfTheDay) },
-                    onNotFunny: { viewModel.rateJoke(jokeOfTheDay, rating: jokeOfTheDay.userRating == 1 ? 0 : 1) }
+                    onNotFunny: { viewModel.toggleNotFunny(jokeOfTheDay, surface: "home_card") }
                 )
                 .onAppear {
                     viewModel.markJokeImpression(jokeOfTheDay)
@@ -416,5 +429,45 @@ struct EndOfFeedView: View {
         )
         .navigationTitle("All Jokes")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Pinned Behind the Feed
+
+/// Keeps the characters where they are while the feed scrolls: the cards below
+/// slide up over them, and they fade, shrink a touch and soften as that happens,
+/// so nothing shows through or between the cards. Pulling down past the top moves
+/// them with the page as usual.
+///
+/// Done as a visual effect read straight from the scroll geometry, so scrolling
+/// sets no state and re-renders nothing.
+private struct PinnedBehindFeed: ViewModifier {
+    /// The feed's scroll content, named so the row can tell how far it has scrolled
+    static let feedSpace = "feed"
+
+    /// Nothing changes until the first card has slid up over the names (the 16pt
+    /// gap, then the names' own height). The faces then fade as the card crosses
+    /// them, and are gone just before it has covered them.
+    private static let fadeStart: CGFloat = 36
+    private static let fadeDistance: CGFloat = 52
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let reduceMotion = reduceMotion
+        content.visualEffect { view, proxy in
+            // Where the row sits in the content, less where it is on screen
+            let scrolled = proxy.frame(in: .named(Self.feedSpace)).minY
+                - proxy.frame(in: .scrollView(axis: .vertical)).minY
+            let pinned = max(0, scrolled)
+            let progress = min(max(pinned - Self.fadeStart, 0) / Self.fadeDistance, 1)
+            // Eased, so the row holds for the first few points and then lets go
+            let eased = progress * progress * (3 - 2 * progress)
+            return view
+                .scaleEffect(reduceMotion ? 1 : 1 - 0.06 * eased, anchor: .top)
+                .blur(radius: reduceMotion ? 0 : 2.5 * eased)
+                .opacity(1 - eased)
+                .offset(y: pinned)
+        }
     }
 }

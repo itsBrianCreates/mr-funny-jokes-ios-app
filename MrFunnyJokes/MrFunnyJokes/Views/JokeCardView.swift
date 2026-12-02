@@ -2,8 +2,6 @@ import SwiftUI
 
 struct JokeCardView: View {
     let joke: Joke
-    let isCopied: Bool
-    let onShare: () -> Void
     let onCopy: () -> Void
     let onRate: (Int) -> Void
     let onSave: () -> Void
@@ -12,12 +10,12 @@ struct JokeCardView: View {
     var counts: JokeCounts? = nil
     /// Called with the new Laugh state; falls back to `onRate`
     var onLaugh: ((Bool) -> Void)? = nil
-    /// When set, a tap hands the joke to the caller instead of opening this card's own sheet
-    var onSelect: (() -> Void)? = nil
-    /// Highlights the card while its joke is shown in a detail pane
-    var isSelected = false
+    /// Toggles the Not funny vote; falls back to `onRate`
+    var onNotFunny: (() -> Void)? = nil
 
-    @State private var showingSheet = false
+    @Environment(\.openFullScreenJoke) private var openFullScreenJoke
+    @Environment(\.jokePagingList) private var pagingList
+    @Environment(\.currentJokeDestination) private var currentDestination
 
     /// The character associated with this joke, if any
     private var jokeCharacter: JokeCharacter? {
@@ -27,11 +25,8 @@ struct JokeCardView: View {
 
     private func open() {
         HapticManager.shared.mediumImpact()
-        if let onSelect {
-            onSelect()
-        } else {
-            showingSheet = true
-        }
+        // Full screen, swiping on through the list this card is in
+        openFullScreenJoke?(joke, list: pagingList, from: currentDestination)
         onView()
     }
 
@@ -40,27 +35,15 @@ struct JokeCardView: View {
             joke: joke,
             counts: counts ?? JokeCounts(laughs: joke.likes, shares: joke.shares, horribles: joke.dislikes),
             background: AnyShapeStyle(.cardBackground),
-            selectionColor: isSelected ? .accessibleYellow : nil,
             onOpen: open,
             onLaugh: onLaugh ?? { isOn in onRate(isOn ? 5 : 0) },
-            onHorrible: { onRate(joke.userRating == 1 ? 0 : 1) }
+            onHorrible: onNotFunny ?? { onRate(joke.userRating == 1 ? 0 : 1) }
         ) {
             if let character = jokeCharacter {
                 CharacterIndicatorView(character: character)
             }
         }
         .jokeCardMenu(joke: joke, onCopy: onCopy, onSave: onSave)
-        .sheet(isPresented: $showingSheet) {
-            JokeDetailSheet(
-                joke: joke,
-                isCopied: isCopied,
-                onDismiss: { showingSheet = false },
-                onShare: onShare,
-                onCopy: onCopy,
-                onRate: onRate,
-                onSave: onSave
-            )
-        }
     }
 }
 
@@ -73,8 +56,6 @@ struct JokeCardLayout<Byline: View>: View {
     let joke: Joke
     let counts: JokeCounts
     let background: AnyShapeStyle
-    /// Outline while the joke is shown in a detail pane
-    var selectionColor: Color? = nil
     let onOpen: () -> Void
     let onLaugh: (Bool) -> Void
     /// Toggles the Horrible rating
@@ -126,11 +107,6 @@ struct JokeCardLayout<Byline: View>: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(background, in: shape)
-        .overlay {
-            if let selectionColor {
-                shape.strokeBorder(selectionColor, lineWidth: 2)
-            }
-        }
         .contentShape(.contextMenuPreview, shape)
     }
 }
@@ -174,8 +150,6 @@ struct CharacterIndicatorView: View {
                     punchline: "Because they make up everything!",
                     character: "Mr. Funny"
                 ),
-                isCopied: false,
-                onShare: {},
                 onCopy: {},
                 onRate: { _ in },
                 onSave: {},
@@ -190,8 +164,6 @@ struct CharacterIndicatorView: View {
                     userRating: 1,
                     character: "Mr. Potty"
                 ),
-                isCopied: true,
-                onShare: {},
                 onCopy: {},
                 onRate: { _ in },
                 onSave: {},
@@ -206,8 +178,6 @@ struct CharacterIndicatorView: View {
                     userRating: 5,
                     character: "Mr. Love"
                 ),
-                isCopied: false,
-                onShare: {},
                 onCopy: {},
                 onRate: { _ in },
                 onSave: {},
@@ -221,8 +191,6 @@ struct CharacterIndicatorView: View {
                     setup: "What do you call a fake noodle?",
                     punchline: "An impasta!"
                 ),
-                isCopied: false,
-                onShare: {},
                 onCopy: {},
                 onRate: { _ in },
                 onSave: {},

@@ -77,13 +77,12 @@ struct AllTimeTopTenDetailView: View {
                 RankedJokeCard(
                     rankedJoke: rankedJoke,
                     rankingType: type,
-                    isCopied: jokeViewModel.copiedJokeId == rankedJoke.joke.id,
-                    onShare: { jokeViewModel.shareJoke(rankedJoke.joke) },
                     onCopy: { jokeViewModel.copyJoke(rankedJoke.joke) },
-                    onRate: { rating in jokeViewModel.rateJoke(rankedJoke.joke, rating: rating) },
                     onSave: { jokeViewModel.saveJoke(rankedJoke.joke) }
                 )
             }
+            // A joke opened full screen swipes on through this list, in countdown order
+            .environment(\.jokePagingList, viewModel.getJokesForCountdown(type: type).map(\.joke))
         } else {
             EmptyStateView(type: type)
                 .frame(minHeight: 300)

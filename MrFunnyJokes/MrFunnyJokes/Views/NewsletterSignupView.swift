@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// Sign-up sheet for The Sunday Funnies, the weekly email. Opened from the Home
-/// card and from Settings.
+/// Sign-up for The Sunday Funnies, the weekly email: a full-height sheet that opens
+/// with the keyboard up, one field and one button. Opened from the Home card and
+/// from Settings.
 struct NewsletterSignupView: View {
     /// Where the sheet was opened from, for analytics: "home_card" or "settings"
     let surface: String
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.isWideLayout) private var isWideLayout
     @AppStorage(NewsletterService.signedUpKey) private var signedUp = false
 
     @State private var email = ""
@@ -19,16 +19,21 @@ struct NewsletterSignupView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let sentTo {
-                    sentSection(sentTo)
-                } else {
-                    introSection
-                    emailSection
+            ScrollView {
+                Group {
+                    if let sentTo {
+                        sent(sentTo)
+                    } else {
+                        form
+                    }
                 }
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+                .frame(maxWidth: 480)
+                .frame(maxWidth: .infinity)
             }
-            .navigationTitle("The Sunday Funnies")
-            .navigationBarTitleDisplayMode(.inline)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(sentTo == nil ? "Cancel" : "Done") {
@@ -38,86 +43,119 @@ struct NewsletterSignupView: View {
                 }
             }
         }
-        // Wide windows are short: a medium sheet would hide the button behind the keyboard
-        .presentationDetents(isWideLayout ? [.large] : [.medium, .large])
+        // Always full height, on a plain background: at half height the keyboard
+        // covered the button, and the see-through sheet made the text hard to read
+        .presentationDetents([.large])
+        .presentationBackground(Color(.systemBackground))
         .onAppear {
             AnalyticsService.shared.logNewsletterSignupOpened(surface: surface)
         }
-    }
-
-    // MARK: - Sections
-
-    private var introSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 12) {
-                NewsletterFacesView(size: 36)
-
-                Text("A few jokes from each of us, in your inbox every Sunday.")
-                    .font(.title3.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text("Free. One email a week. Reply with your own joke and it might make the next one.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 4)
+        .task {
+            // They tapped to sign up: open with the keyboard up, ready to type.
+            // After the sheet has risen, or the focus is dropped.
+            try? await Task.sleep(for: .milliseconds(450))
+            if sentTo == nil { emailFocused = true }
         }
     }
 
-    private var emailSection: some View {
-        Section {
-            TextField("Email address", text: $email)
-                .textContentType(.emailAddress)
-                .keyboardType(.emailAddress)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.send)
-                .focused($emailFocused)
-                .onSubmit(send)
+    // MARK: - Form
 
-            Button(action: send) {
-                HStack {
-                    Text("Send me jokes")
-                        .fontWeight(.semibold)
-                    Spacer()
-                    if isSending {
-                        ProgressView()
-                    }
-                }
+    /// One thing to read, one field, one button
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 10) {
+                NewsletterFacesView(size: 40)
+
+                Text("The Sunday Funnies")
+                    .font(.largeTitle.weight(.bold))
+
+                Text("Our weekly joke email. Free, every Sunday.")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .disabled(isSending || !NewsletterService.isValidEmail(email))
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
+
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("Your email address", text: $email)
+                    .textContentType(.emailAddress)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.send)
+                    .focused($emailFocused)
+                    .onSubmit(send)
+                    .font(.body)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 52)
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12)
+                            .strokeBorder(errorMessage == nil ? Color(.separator) : .red, lineWidth: 1)
+                    }
+                    .accessibilityLabel("Email address")
+
                 if let errorMessage {
                     Text(errorMessage)
+                        .font(.footnote)
                         .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("We use your email only to send The Sunday Funnies. Unsubscribe with one tap in any issue. [Privacy](https://mrfunnyjokes.app/privacy)")
             }
+
+            Button(action: send) {
+                ZStack {
+                    Text("Sign up")
+                        .font(.headline)
+                        .opacity(isSending ? 0 : 1)
+                    if isSending {
+                        ProgressView()
+                            .tint(NewsletterStyle.buttonText)
+                    }
+                }
+                .foregroundStyle(NewsletterStyle.buttonText)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(NewsletterStyle.button, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .disabled(isSending || !canSend)
+            .opacity(canSend ? 1 : 0.45)
+
+            Text("One email a week. Unsubscribe anytime. [Privacy](https://mrfunnyjokes.app/privacy)")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 
-    private func sentSection(_ address: String) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 12) {
-                Image(systemName: "envelope.badge.fill")
-                    .font(.largeTitle)
-                    .foregroundStyle(.accessibleYellow)
-                    .accessibilityHidden(true)
+    private var canSend: Bool {
+        NewsletterService.isValidEmail(email.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
 
-                Text("Check your inbox")
-                    .font(.title3.weight(.semibold))
+    // MARK: - Sent
 
-                Text("We sent an email to \(address). Tap the button in it and the jokes start on Sunday.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 4)
-        } footer: {
-            Text("Nothing there? Look in your spam folder.")
+    private func sent(_ address: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: "envelope.badge.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(.accessibleYellow)
+                .accessibilityHidden(true)
+                .padding(.bottom, 6)
+
+            Text("Check your email")
+                .font(.largeTitle.weight(.bold))
+
+            Text("We sent a link to \(address). Tap it to finish signing up.")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text("Not there? Look in your spam folder.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.top, 10)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 24)
     }
 
     // MARK: - Actions
@@ -145,6 +183,13 @@ struct NewsletterSignupView: View {
             isSending = false
         }
     }
+}
+
+/// The yellow button shared by the Home card and the sign-up form: the same in
+/// light and dark
+enum NewsletterStyle {
+    static let button = Color(red: 0.99, green: 0.79, blue: 0)
+    static let buttonText = Color(red: 0.16, green: 0.12, blue: 0)
 }
 
 /// The five tellers' pictures in an overlapped row
@@ -183,11 +228,12 @@ struct NewsletterPromoCardView: View {
             VStack(alignment: .leading, spacing: 8) {
                 NewsletterFacesView(size: 32)
 
-                Text("Get The Sunday Funnies")
+                // Says what it is first (an email, weekly); the name comes second
+                Text("Get our weekly joke email")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.primary)
 
-                Text("A few jokes from each of us, in your inbox every Sunday. Free.")
+                Text("The Sunday Funnies: a few jokes from each of us, every Sunday. Free.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -200,13 +246,13 @@ struct NewsletterPromoCardView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "envelope.fill")
                         .font(.body.weight(.medium))
-                    Text("Send me jokes")
+                    Text("Sign up")
                         .font(.subheadline.weight(.semibold))
                 }
-                .foregroundStyle(Color(red: 0.16, green: 0.12, blue: 0))
+                .foregroundStyle(NewsletterStyle.buttonText)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
-                .background(Color(red: 0.99, green: 0.79, blue: 0), in: RoundedRectangle(cornerRadius: 10))
+                .background(NewsletterStyle.button, in: RoundedRectangle(cornerRadius: 10))
             }
             .buttonStyle(.plain)
         }

@@ -2,8 +2,7 @@ import SwiftUI
 
 struct MeView: View {
     @ObservedObject var viewModel: JokeViewModel
-    /// Joke shown in the detail pane or sheet. An ID, so it always reads fresh data.
-    @State private var selectedJokeId: UUID?
+    @Environment(\.openFullScreenJoke) private var openFullScreenJoke
 
     /// The character associated with a joke, if any
     private func jokeCharacter(for joke: Joke) -> JokeCharacter? {
@@ -15,10 +14,7 @@ struct MeView: View {
         if viewModel.savedJokes.isEmpty {
             emptyState
         } else {
-            JokeListDetailView(viewModel: viewModel, selectedJokeId: $selectedJokeId) { isSplit in
-                savedJokesList(isSplit: isSplit)
-            }
-            .environment(\.jokePagingList, viewModel.savedJokes)
+            savedJokesList
         }
     }
 
@@ -48,10 +44,10 @@ struct MeView: View {
 
     // MARK: - Saved Jokes List
 
-    private func savedJokesList(isSplit: Bool) -> some View {
+    private var savedJokesList: some View {
         List {
             ForEach(viewModel.savedJokes) { joke in
-                jokeCard(for: joke, isSelected: isSplit && selectedJokeId == joke.id)
+                jokeCard(for: joke)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
@@ -70,10 +66,11 @@ struct MeView: View {
 
     // MARK: - Joke Card
 
-    private func jokeCard(for joke: Joke, isSelected: Bool) -> some View {
+    private func jokeCard(for joke: Joke) -> some View {
         Button {
             HapticManager.shared.mediumImpact()
-            selectedJokeId = joke.id
+            // Full screen, swiping on through the saved jokes
+            openFullScreenJoke?(joke, list: viewModel.savedJokes)
         } label: {
             VStack(alignment: .leading, spacing: 10) {
                 Text(joke.cardText)
@@ -102,12 +99,6 @@ struct MeView: View {
             }
             .padding()
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-            .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 16)
-                        .strokeBorder(Color.accessibleYellow, lineWidth: 2)
-                }
-            }
             .shadow(color: .black.opacity(0.05), radius: 2, x: 0, y: 1)
         }
         .buttonStyle(.plain)

@@ -5,9 +5,7 @@ import SwiftUI
 struct CharacterDetailView: View {
     @StateObject private var viewModel: CharacterDetailViewModel
     @Environment(\.dismiss) private var dismiss
-
-    /// Joke shown in the detail pane or sheet. An ID, so it always reads fresh data.
-    @State private var selectedJokeId: UUID?
+    @Environment(\.openFullScreenJoke) private var openFullScreenJoke
 
     let character: JokeCharacter
 
@@ -17,17 +15,13 @@ struct CharacterDetailView: View {
     }
 
     var body: some View {
-        // Same pattern as Home, Me and Search: on wide windows (iPhone Duo inner display)
-        // the profile and jokes stay on the left and the picked joke opens on the right
-        JokeListDetailView(viewModel: viewModel, selectedJokeId: $selectedJokeId) { isSplit in
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    // Hero section with character info
-                    heroSection
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                // Hero section with character info
+                heroSection
 
-                    // Filter and jokes section
-                    jokesSection(isSplit: isSplit)
-                }
+                // Filter and jokes section
+                jokesSection
             }
         }
         .background(
@@ -96,7 +90,7 @@ struct CharacterDetailView: View {
 
     // MARK: - Jokes Section
 
-    private func jokesSection(isSplit: Bool) -> some View {
+    private var jokesSection: some View {
         VStack(alignment: .leading, spacing: 16) {
             // Section header with filter (only show filter if character has multiple categories)
             HStack {
@@ -121,7 +115,7 @@ struct CharacterDetailView: View {
                 emptyStateView
             } else {
                 // Jokes list
-                jokesList(isSplit: isSplit)
+                jokesList
             }
         }
         .padding(.top, 8)
@@ -173,20 +167,19 @@ struct CharacterDetailView: View {
 
     // MARK: - Jokes List
 
-    private func jokesList(isSplit: Bool) -> some View {
+    private var jokesList: some View {
         LazyVStack(spacing: 12) {
             ForEach(viewModel.filteredJokes) { joke in
                 CharacterJokeCardView(
                     joke: joke,
-                    isSelected: isSplit && selectedJokeId == joke.id,
-                    accentColor: character.color,
                     onSelect: {
                         viewModel.markJokeViewed(joke)
-                        selectedJokeId = joke.id
+                        // Full screen, swiping on through this character's jokes
+                        openFullScreenJoke?(joke, list: viewModel.filteredJokes, from: .character(character))
                     },
                     counts: viewModel.counts(for: joke),
                     onLaugh: { isOn in viewModel.laugh(joke, isOn: isOn) },
-                    onHorrible: { viewModel.rateJoke(joke, rating: joke.userRating == 1 ? 0 : 1) },
+                    onHorrible: { viewModel.toggleNotFunny(joke) },
                     onCopy: { viewModel.copyJoke(joke) },
                     onSave: { viewModel.saveJoke(joke) }
                 )
@@ -239,10 +232,6 @@ struct CharacterDetailView: View {
 /// Shows only category (not character) since character context is established
 struct CharacterJokeCardView: View {
     let joke: Joke
-    /// Highlights the card while its joke is shown in a detail pane
-    var isSelected = false
-    /// Outline color when selected: the character's own color
-    var accentColor: Color = .accessibleYellow
     let onSelect: () -> Void
     let counts: JokeCounts
     let onLaugh: (Bool) -> Void
@@ -256,7 +245,6 @@ struct CharacterJokeCardView: View {
             joke: joke,
             counts: counts,
             background: AnyShapeStyle(.regularMaterial),
-            selectionColor: isSelected ? accentColor : nil,
             onOpen: {
                 HapticManager.shared.mediumImpact()
                 onSelect()
