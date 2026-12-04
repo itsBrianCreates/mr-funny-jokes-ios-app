@@ -21,47 +21,18 @@ struct SearchView: View {
     private var searchResults: [Joke] {
         guard !cachedResultIds.isEmpty else { return [] }
 
-        // Create a lookup dictionary for O(1) access
-        let jokesById = Dictionary(
-            viewModel.jokes.compactMap { joke -> (String, Joke)? in
-                guard let id = joke.firestoreId else { return nil }
-                return (id, joke)
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
-
-        // Return jokes in the original search order, with fresh data
-        return cachedResultIds.compactMap { jokesById[$0] }
+        return viewModel.jokes(withIds: cachedResultIds)
     }
 
     /// Performs the actual search and caches matching joke IDs
     private func performSearch(query: String) {
-        guard !query.isEmpty else {
-            cachedResultIds = []
-            return
-        }
-
-        let queryLower = query.lowercased().trimmingCharacters(in: .whitespaces)
-        guard !queryLower.isEmpty else {
-            cachedResultIds = []
-            return
-        }
-
-        // Filter and sort jokes, then extract their firestoreIds
-        cachedResultIds = viewModel.jokes.filter { joke in
-            joke.setup.lowercased().contains(queryLower) ||
-            joke.punchline.lowercased().contains(queryLower) ||
-            joke.character?.lowercased().contains(queryLower) == true ||
-            (joke.tags?.contains { $0.lowercased().contains(queryLower) } ?? false)
-        }
-        .sorted { $0.popularityScore > $1.popularityScore }
-        .compactMap { $0.firestoreId }
+        cachedResultIds = viewModel.searchJokeIds(matching: query)
     }
 
     var body: some View {
         Group {
             if searchText.isEmpty {
-                let topics = JokeTopic.browsable(in: viewModel.jokes)
+                let topics = viewModel.browsableTopics
                 if topics.isEmpty {
                     // Catalog not loaded yet
                     emptyState
@@ -157,6 +128,41 @@ struct SearchView: View {
             .padding(.horizontal)
             .padding(.top, 8)
             .padding(.bottom, 16)
+        }
+    }
+}
+
+// MARK: - Search
+
+/// What a search looks through. `JokeViewModel.searchJokeIds` keeps one prepared string
+/// per joke, so a keystroke is one pass over those, not four lowercased copies per joke.
+enum JokeSearch {
+    /// Never typed, so a match can't run from one part of a joke into the next
+    private static let separator = "\u{1}"
+
+    static func normalized(_ query: String) -> String {
+        query.lowercased().trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The joke's setup, punchline, teller and tags, lowercased, as UTF-8
+    static func text(of joke: Joke) -> ContiguousArray<UInt8> {
+        let text = ([joke.setup, joke.punchline, joke.character ?? ""] + (joke.tags ?? []))
+            .joined(separator: separator)
+            .lowercased()
+        return ContiguousArray(text.utf8)
+    }
+
+    /// True when `text` (from `text(of:)`) has `query` (from `normalized`) in it
+    static func matches(_ text: ContiguousArray<UInt8>, query: String, queryBytes: ContiguousArray<UInt8>) -> Bool {
+        // Plain letters and digits compare byte for byte. Accented text can be spelled
+        // more than one way, so it is compared as text.
+        guard query.utf8.allSatisfy({ $0 < 0x80 }) else {
+            return String(decoding: text, as: UTF8.self).contains(query)
+        }
+        return text.withUnsafeBytes { haystack in
+            queryBytes.withUnsafeBytes { needle in
+                memmem(haystack.baseAddress, haystack.count, needle.baseAddress, needle.count) != nil
+            }
         }
     }
 }

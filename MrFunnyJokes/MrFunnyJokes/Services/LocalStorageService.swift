@@ -17,7 +17,7 @@ final class LocalStorageService: @unchecked Sendable {
 
     /// Maximum number of impressions to track (FIFO when exceeded).
     /// Must stay well above the catalog size, or seen jokes come back as unseen.
-    private let maxImpressions = 5000
+    private let maxImpressions = 20000
 
     /// Jokes already marked as seen since the feed was last ordered
     private var sessionImpressionIds: Set<String> = []
@@ -35,6 +35,19 @@ final class LocalStorageService: @unchecked Sendable {
 
     /// Flag indicating if in-memory caches are loaded
     private var memoryCacheLoaded = false
+
+    // What UserDefaults holds, read once and kept in step with every write. Reading a
+    // dictionary or array back out of UserDefaults converts all of it each time, and
+    // feeds ask about every joke in the catalog. Only touched on `queue`.
+    private var heldRatings: [String: Int]?
+    private var heldRatingTimestamps: [String: TimeInterval]?
+    private var heldSavedIds: Set<String>?
+    private var heldSavedTimestamps: [String: TimeInterval]?
+    private var heldViewedIds: Set<String>?
+    private var heldImpressions: [String]?
+
+    /// The pending write of `heldImpressions`, if seen jokes are waiting to be saved
+    private var impressionsWrite: DispatchWorkItem?
 
     private init() {
         self.userDefaults = UserDefaults.standard
@@ -152,6 +165,17 @@ final class LocalStorageService: @unchecked Sendable {
         }
     }
 
+    /// Every rating and every saved joke's ID, in one read: for a feed, which asks
+    /// about every joke in the catalog
+    func ratingsAndSavedIds() -> (ratings: [String: Int], savedIds: Set<String>) {
+        queue.sync { (loadRatingsSync(), loadSavedIdsSync()) }
+    }
+
+    /// When each saved joke was saved, by joke ID
+    func savedTimestamps() -> [String: TimeInterval] {
+        queue.sync { loadSavedTimestampsSync() }
+    }
+
     // MARK: - Save System (v1.1.0)
 
     private let savedJokesKey = "savedJokeIds"
@@ -208,19 +232,26 @@ final class LocalStorageService: @unchecked Sendable {
     }
 
     private func loadSavedIdsSync() -> Set<String> {
-        let array = userDefaults.stringArray(forKey: savedJokesKey) ?? []
-        return Set(array)
+        if let heldSavedIds { return heldSavedIds }
+        let ids = Set(userDefaults.stringArray(forKey: savedJokesKey) ?? [])
+        heldSavedIds = ids
+        return ids
     }
 
     private func saveSavedIdsSync(_ ids: Set<String>) {
+        heldSavedIds = ids
         userDefaults.set(Array(ids), forKey: savedJokesKey)
     }
 
     private func loadSavedTimestampsSync() -> [String: TimeInterval] {
-        return userDefaults.dictionary(forKey: savedTimestampsKey) as? [String: TimeInterval] ?? [:]
+        if let heldSavedTimestamps { return heldSavedTimestamps }
+        let timestamps = userDefaults.dictionary(forKey: savedTimestampsKey) as? [String: TimeInterval] ?? [:]
+        heldSavedTimestamps = timestamps
+        return timestamps
     }
 
     private func saveSavedTimestampsSync(_ timestamps: [String: TimeInterval]) {
+        heldSavedTimestamps = timestamps
         userDefaults.set(timestamps, forKey: savedTimestampsKey)
     }
 
@@ -243,11 +274,14 @@ final class LocalStorageService: @unchecked Sendable {
     }
 
     private func loadViewedIdsSync() -> Set<String> {
-        let array = userDefaults.stringArray(forKey: viewedJokesKey) ?? []
-        return Set(array)
+        if let heldViewedIds { return heldViewedIds }
+        let ids = Set(userDefaults.stringArray(forKey: viewedJokesKey) ?? [])
+        heldViewedIds = ids
+        return ids
     }
 
     private func saveViewedIdsSync(_ ids: Set<String>) {
+        heldViewedIds = ids
         userDefaults.set(Array(ids), forKey: viewedJokesKey)
     }
 
@@ -375,10 +409,14 @@ final class LocalStorageService: @unchecked Sendable {
     }
 
     private func loadRatingsSync() -> [String: Int] {
-        return userDefaults.dictionary(forKey: ratingsKey) as? [String: Int] ?? [:]
+        if let heldRatings { return heldRatings }
+        let ratings = userDefaults.dictionary(forKey: ratingsKey) as? [String: Int] ?? [:]
+        heldRatings = ratings
+        return ratings
     }
 
     private func saveRatingsSync(_ ratings: [String: Int]) {
+        heldRatings = ratings
         userDefaults.set(ratings, forKey: ratingsKey)
     }
 
@@ -394,10 +432,14 @@ final class LocalStorageService: @unchecked Sendable {
     }
 
     private func loadRatingTimestampsSync() -> [String: TimeInterval] {
-        return userDefaults.dictionary(forKey: ratingTimestampsKey) as? [String: TimeInterval] ?? [:]
+        if let heldRatingTimestamps { return heldRatingTimestamps }
+        let timestamps = userDefaults.dictionary(forKey: ratingTimestampsKey) as? [String: TimeInterval] ?? [:]
+        heldRatingTimestamps = timestamps
+        return timestamps
     }
 
     private func saveRatingTimestampsSync(_ timestamps: [String: TimeInterval]) {
+        heldRatingTimestamps = timestamps
         userDefaults.set(timestamps, forKey: ratingTimestampsKey)
     }
 
@@ -432,7 +474,9 @@ final class LocalStorageService: @unchecked Sendable {
             guard sessionImpressionIds.insert(firestoreId).inserted else { return }
 
             var impressions = loadImpressionsSync()
-            if let index = impressions.firstIndex(of: firestoreId) {
+            // A joke never seen before isn't in the list: no need to look for it
+            let seenBefore = cachedImpressionIds?.contains(firestoreId) ?? true
+            if seenBefore, let index = impressions.firstIndex(of: firestoreId) {
                 impressions.remove(at: index)
             }
             impressions.append(firestoreId)
@@ -442,10 +486,31 @@ final class LocalStorageService: @unchecked Sendable {
                 impressions.removeFirst(impressions.count - maxImpressions)
             }
 
-            saveImpressionsSync(impressions)
+            // Kept in memory now and written within a second: writing the whole list
+            // for every card that scrolls into view cost about a millisecond each
+            heldImpressions = impressions
+            if impressionsWrite == nil {
+                let write = DispatchWorkItem { [weak self] in self?.writeHeldImpressionsSync() }
+                impressionsWrite = write
+                queue.asyncAfter(deadline: .now() + 1, execute: write)
+            }
 
             // Update in-memory cache
             cachedImpressionIds?.insert(firestoreId)
+        }
+    }
+
+    /// Writes any seen jokes still waiting to be saved. Call when the app leaves the screen.
+    func saveImpressionsNow() {
+        queue.sync { writeHeldImpressionsSync() }
+    }
+
+    private func writeHeldImpressionsSync() {
+        guard let write = impressionsWrite else { return }
+        write.cancel()
+        impressionsWrite = nil
+        if let heldImpressions {
+            userDefaults.set(heldImpressions, forKey: impressionsKey)
         }
     }
 
@@ -509,16 +574,23 @@ final class LocalStorageService: @unchecked Sendable {
     /// Clear all impressions (used on pull-to-refresh for a fresh feed)
     func clearImpressions() {
         queue.sync {
+            impressionsWrite?.cancel()
+            impressionsWrite = nil
             userDefaults.removeObject(forKey: impressionsKey)
+            heldImpressions = []
             cachedImpressionIds = []
         }
     }
 
     private func loadImpressionsSync() -> [String] {
-        return userDefaults.stringArray(forKey: impressionsKey) ?? []
+        if let heldImpressions { return heldImpressions }
+        let impressions = userDefaults.stringArray(forKey: impressionsKey) ?? []
+        heldImpressions = impressions
+        return impressions
     }
 
     private func saveImpressionsSync(_ impressions: [String]) {
+        heldImpressions = impressions
         userDefaults.set(impressions, forKey: impressionsKey)
     }
 

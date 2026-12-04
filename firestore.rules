@@ -7,6 +7,10 @@ service cloud.firestore {
     // Cloud Functions touch them (the Admin SDK is not bound by these rules), so
     // the app, the widget and anyone else get nothing.
     //
+    // catalog_files holds the catalog file the app downloads through
+    // mrfunnyjokes.app/catalog/jokes.json. Closed too, so nobody can swap in
+    // a catalog of their own.
+    //
     // Every other collection is still open to read and write, as it was before
     // this file existed: the app writes ratings and counts straight to Firestore.
     // Tightening that is a separate job.
@@ -14,7 +18,8 @@ service cloud.firestore {
       allow read, write: if !(collection in [
                               'newsletter_subscribers',
                               'newsletter_issues',
-                              'newsletter_meta'
+                              'newsletter_meta',
+                              'catalog_files'
                             ])
                          && request.time < timestamp.date(2030, 1, 1);
     }

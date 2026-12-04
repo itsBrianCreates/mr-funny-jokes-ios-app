@@ -69,7 +69,7 @@ struct JokeFeedView: View {
         guard showJokeOfTheDay, !viewModel.isLoadingJokeOfTheDay, let jotd = viewModel.jokeOfTheDay else {
             return viewModel.filteredJokes
         }
-        return viewModel.filteredJokes.filter { $0.id != jotd.id }
+        return viewModel.filteredJokes(without: jotd)
     }
 
     /// Feed columns adapt to available width: one column on a closed iPhone,
@@ -276,7 +276,7 @@ struct JokeFeedView: View {
 
             // Shortcut to the topic that's in season (only when "All" is selected)
             if viewModel.selectedCategory == nil, !viewModel.isStarterFeed,
-               let seasonal = JokeTopic.inSeason(in: viewModel.jokes) {
+               let seasonal = viewModel.inSeasonTopic {
                 SeasonalTopicCardView(topic: seasonal.topic, count: seasonal.count) {
                     AnalyticsService.shared.logTopicSelected(topicId: seasonal.topic.id, source: "home")
                     openJokes?(.topic(seasonal.topic))

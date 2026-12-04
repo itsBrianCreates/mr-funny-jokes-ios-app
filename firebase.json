@@ -22,6 +22,7 @@
     ],
     "rewrites": [
       { "source": "/j/**", "function": "jokePage" },
+      { "source": "/catalog/jokes.json", "function": "jokeCatalog" },
       { "source": "/newsletter", "function": "newsletter" },
       { "source": "/newsletter/**", "function": "newsletter" },
       { "source": "/", "function": "jokePage" }
