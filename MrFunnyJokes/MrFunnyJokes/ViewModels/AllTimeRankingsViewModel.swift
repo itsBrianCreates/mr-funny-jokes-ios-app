@@ -16,6 +16,12 @@ final class AllTimeRankingsViewModel: ObservableObject {
 
     private let firestoreService = FirestoreService.shared
     private var loadTask: Task<Void, Never>?
+    private var cancellables = Set<AnyCancellable>()
+    private var lastLoaded: Date?
+
+    /// The rankings are rebuilt on the server every hour. Coming back to the app
+    /// after this long reads them again.
+    private let staleAfter: TimeInterval = 10 * 60
 
     // MARK: - Initialization
 
@@ -23,6 +29,14 @@ final class AllTimeRankingsViewModel: ObservableObject {
         loadTask = Task {
             await loadRankings()
         }
+
+        NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                if let lastLoaded, Date().timeIntervalSince(lastLoaded) < staleAfter { return }
+                Task { await self.loadRankings() }
+            }
+            .store(in: &cancellables)
     }
 
     deinit {
@@ -39,14 +53,16 @@ final class AllTimeRankingsViewModel: ObservableObject {
     // MARK: - Private Methods
 
     private func loadRankings() async {
-        isLoading = true
+        // A reload keeps what is on screen until the new lists arrive
+        let isFirstLoad = !hasData
+        if isFirstLoad { isLoading = true }
 
         do {
             // Fetch all-time rankings from Firestore (backend collection name unchanged)
             guard let rankings = try await firestoreService.fetchAllTimeRankings() else {
                 // No rankings data yet
                 isLoading = false
-                hasData = false
+                if isFirstLoad { hasData = false }
                 return
             }
 
@@ -75,10 +91,12 @@ final class AllTimeRankingsViewModel: ObservableObject {
             totalHorribleRatings = rankings.totalHorribleRatings
 
             hasData = !hilariousJokes.isEmpty || !horribleJokes.isEmpty
+            lastLoaded = Date()
 
         } catch {
             print("Failed to load all-time rankings: \(error)")
-            hasData = false
+            // A failed reload leaves the lists already showing
+            if isFirstLoad { hasData = false }
         }
 
         isLoading = false

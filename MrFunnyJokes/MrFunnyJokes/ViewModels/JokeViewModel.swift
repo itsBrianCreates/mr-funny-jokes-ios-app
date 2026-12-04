@@ -631,6 +631,17 @@ final class JokeViewModel: ObservableObject {
         rateJoke(joke, rating: isOn ? 5 : 0)
     }
 
+    /// Not funny is the Horrible rating; tapping it again takes the vote back.
+    func toggleNotFunny(_ joke: Joke, surface: String) {
+        let turningOn = joke.userRating != 1
+        if turningOn {
+            let jokeId = joke.firestoreId ?? joke.id.uuidString
+            let character = joke.character ?? "unknown"
+            Task.detached { AnalyticsService.shared.logJokeNotFunny(jokeId: jokeId, character: character, surface: surface) }
+        }
+        rateJoke(joke, rating: turningOn ? 1 : 0)
+    }
+
     /// Moves the Hilarious and Horrible counts when a rating change adds or removes a vote
     private func applyLikesDelta(for joke: Joke, previousRating: Int?, newRating: Int?) {
         let likes = JokeEngagement.likesDelta(previousRating: previousRating, newRating: newRating)

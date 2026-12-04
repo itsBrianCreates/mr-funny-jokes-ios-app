@@ -33,6 +33,14 @@ struct JokeArtwork: View {
     var showsAvatars = false
     /// A soft shadow under the pill, for layouts over a photo
     var pillShadow = false
+    /// Until the punchline is asked for, "Tap for the punchline" sits in its place.
+    /// Full screen only; a shared image is always the whole joke.
+    var showsTapHint = false
+    /// What the hint says
+    var tapHintText = "Tap for the punchline"
+    /// Knock-knock, full screen only: how many chat lines are showing, counted from
+    /// the top. Takes the place of `reveal`, so the chat can come out a line at a time.
+    var visibleChatLines: Int? = nil
 
     var body: some View {
         if joke.category == .knockKnock {
@@ -46,20 +54,51 @@ struct JokeArtwork: View {
 
     private var standard: some View {
         VStack(alignment: .leading, spacing: size * 0.36) {
-            // A setup that stops mid-sentence trails off until the punchline finishes it
-            Text(reveal == .all ? joke.setup : joke.cardText)
+            setupText
                 .font(.system(size: size, weight: .heavy, design: .rounded))
                 .foregroundStyle(colors.text)
                 .lineSpacing(size * 0.02)
                 .minimumScaleFactor(0.6)
                 .fixedSize(horizontal: false, vertical: true)
+                // Big type starts a little inside its box (the letters' side
+                // bearing), so it looked indented next to the round buttons, the
+                // teller's picture and the punchline. Pulled back to line up by eye.
+                .offset(x: -size * 0.025)
 
             if joke.hasPunchline {
                 pill(joke.punchlineLines.joined(separator: "\n"), fontSize: size * 0.74)
                     .revealed(reveal == .all)
+                    .tapHint(showsTapHint && reveal == .setup, text: tapHintText, colors: colors, fontSize: size * 0.74)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A setup that stops mid-sentence trails off ("Is it hot in here…") until the
+    /// punchline finishes it ("Is it hot in here,"). On screen both endings are always
+    /// in the text, the one not showing drawn clear, so the line is the same width
+    /// before and after the tap and never re-wraps under the reader.
+    private var setupText: Text {
+        let showsFull = reveal == .all
+        guard showsTapHint, let parts = Self.setupParts(for: joke) else {
+            return Text(showsFull ? joke.setup : joke.cardText)
+        }
+        return (Text(parts.stem)
+            + Text(showsFull ? parts.fullEnding : parts.teaserEnding)
+            + Text(showsFull ? parts.teaserEnding : parts.fullEnding).foregroundStyle(.clear))
+            .accessibilityLabel(showsFull ? joke.setup : joke.cardText)
+    }
+
+    /// The setup split into what its two forms share and the few characters where
+    /// they differ. Nil when they are the same, or differ by more than an ending.
+    static func setupParts(for joke: Joke) -> (stem: String, teaserEnding: String, fullEnding: String)? {
+        let full = joke.setup, teaser = joke.cardText
+        guard full != teaser else { return nil }
+        let stem = String(full.commonPrefix(with: teaser))
+        let fullEnding = String(full.dropFirst(stem.count))
+        let teaserEnding = String(teaser.dropFirst(stem.count))
+        guard fullEnding.count <= 3, teaserEnding.count <= 3 else { return nil }
+        return (stem, teaserEnding, fullEnding)
     }
 
     /// A short punchline sits at a jaunty angle; a paragraph reads better straight
@@ -117,6 +156,16 @@ struct JokeArtwork: View {
         return lines
     }
 
+    /// For each chat line of a knock-knock, top to bottom: true when it is the
+    /// person at the door speaking ("Who's there?", "Lettuce who?"), and its text
+    static func chatScript(for joke: Joke) -> [(text: String, isReply: Bool)] {
+        let punchline = joke.punchlineLines
+        return joke.setupLines.map { ($0, isReply($0)) }
+            + punchline.enumerated().map { index, text in
+                (text, index == 0 && punchline.count > 1 && isReply(text))
+            }
+    }
+
     private static func isReply(_ text: String) -> Bool {
         let lowered = text.lowercased().replacingOccurrences(of: "’", with: "'")
         return lowered.hasPrefix("who's there") || lowered.hasSuffix("who?")
@@ -124,6 +173,7 @@ struct JokeArtwork: View {
 
     private var chat: some View {
         let bubbleSize = size * 0.64
+        let firstHiddenLine = visibleChatLines ?? chatLines.first { $0.showsAt > .setup }?.id
         return VStack(alignment: .leading, spacing: bubbleSize * 0.42) {
             ForEach(chatLines) { line in
                 HStack(alignment: .bottom, spacing: bubbleSize * 0.3) {
@@ -136,7 +186,10 @@ struct JokeArtwork: View {
                         Spacer(minLength: bubbleSize * (line.isPunchline ? 0.4 : 1.6))
                     }
                 }
-                .revealed(reveal >= line.showsAt)
+                .revealed(visibleChatLines.map { line.id < $0 } ?? (reveal >= line.showsAt))
+                // The hint takes the first hidden line's place
+                .tapHint(showsTapHint && reveal != .all && line.id == firstHiddenLine,
+                         text: tapHintText, colors: colors, fontSize: bubbleSize)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -174,21 +227,21 @@ struct JokeArtwork: View {
                 .scaledToFill()
                 .frame(width: diameter, height: diameter)
                 .clipShape(Circle())
-                .overlay(Circle().strokeBorder(.white, lineWidth: max(diameter * 0.05, 1.5)))
+                .overlay(Circle().strokeBorder(colors.avatarRing, lineWidth: max(diameter * 0.05, 1.5)))
                 .accessibilityHidden(true)
         }
     }
 }
 
 /// Keeps the view's space while hidden, so revealing it moves nothing else.
-/// It pops in from half size, or just fades in with Reduce Motion on.
+/// It pops in from 70% size, or just fades in with Reduce Motion on.
 private struct Revealed: ViewModifier {
     let isRevealed: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(isRevealed || reduceMotion ? 1 : 0.5, anchor: .leading)
+            .scaleEffect(isRevealed || reduceMotion ? 1 : 0.7, anchor: .leading)
             .opacity(isRevealed ? 1 : 0)
             .accessibilityHidden(!isRevealed)
     }
@@ -198,20 +251,50 @@ private extension View {
     func revealed(_ isRevealed: Bool) -> some View {
         modifier(Revealed(isRevealed: isRevealed))
     }
+
+    /// Draws the tap hint over this view's space, without changing the layout
+    func tapHint(_ isShowing: Bool, text: String, colors: JokeSurfaceColors, fontSize: CGFloat) -> some View {
+        overlay(alignment: .topLeading) {
+            if isShowing {
+                GeometryReader { geometry in
+                    PunchlineTapHint(text: text, colors: colors, fontSize: fontSize, minSize: geometry.size)
+                }
+                .transition(.opacity)
+            }
+        }
+    }
 }
 
-// MARK: - Portrait Fade
+/// "Tap for the punchline", where the punchline is about to land: at the top left
+/// of the hidden punchline's space, so it sits right under the setup however tall
+/// the punchline is. No outline around it.
+private struct PunchlineTapHint: View {
+    let text: String
+    let colors: JokeSurfaceColors
+    /// The hidden punchline's type size
+    let fontSize: CGFloat
+    let minSize: CGSize
 
-/// A mask for a character portrait sitting in a lower right corner. The portraits are
-/// square photos on the character's color; fading the top and left edges lets one sit
-/// on that color with no visible edge.
-struct PortraitEdgeFade: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulse = false
+
     var body: some View {
-        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.22)],
-                       startPoint: .leading, endPoint: .trailing)
-            .mask {
-                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.16)],
-                               startPoint: .top, endPoint: .bottom)
+        let labelSize = min(max(fontSize * 0.62, 17), 22)
+        Label(text, systemImage: "hand.tap.fill")
+            .font(.system(size: labelSize, weight: .bold, design: .rounded))
+            .foregroundStyle(colors.text)
+            .lineLimit(1)
+            .fixedSize()
+            .frame(minWidth: minSize.width, minHeight: minSize.height, alignment: .topLeading)
+            // The hand symbol has empty space on its left; line its ink up with the edge
+            .offset(x: -2)
+            .opacity(reduceMotion ? 0.9 : (pulse ? 1 : 0.65))
+            .accessibilityHidden(true)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                    pulse = true
+                }
             }
     }
 }
@@ -238,7 +321,9 @@ extension JokeArtwork {
 
         // Width each part needs per point of setup size. The pill's type is 0.74 of
         // the setup's, with 0.62 of its own size as padding on each side.
-        let setupNeed = widestWord(in: joke.setup + " " + joke.cardText) / reference
+        // On screen the last word carries both of the setup's endings (see `setupText`)
+        let bothEndings = setupParts(for: joke).map { $0.stem + $0.teaserEnding + $0.fullEnding } ?? ""
+        let setupNeed = widestWord(in: joke.setup + " " + joke.cardText + " " + bothEndings) / reference
         let pillNeed = joke.hasPunchline
             ? (widestWord(in: joke.punchlineLines.joined(separator: " ")) / reference + 2 * 0.62) * 0.74
             : 0

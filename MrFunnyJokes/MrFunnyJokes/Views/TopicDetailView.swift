@@ -40,9 +40,6 @@ private struct JokeCollectionPage: View {
     let destination: JokeDestination
     let loadJokes: () -> [Joke]
 
-    /// Joke shown in the detail pane or sheet. An ID, so it always reads fresh data.
-    @State private var selectedJokeId: UUID?
-
     /// The page's order, fixed when it opens so cards don't move while scrolling.
     /// IDs rather than jokes, so ratings and saves always read fresh view-model data.
     @State private var orderedJokeIds: [String]?
@@ -58,32 +55,27 @@ private struct JokeCollectionPage: View {
     }
 
     var body: some View {
-        JokeListDetailView(viewModel: viewModel, selectedJokeId: $selectedJokeId) { isSplit in
-            ScrollView {
-                LazyVStack(spacing: 16) {
-                    ForEach(jokes) { joke in
-                        JokeCardView(
-                            joke: joke,
-                            isCopied: viewModel.copiedJokeId == joke.id,
-                            onShare: { viewModel.shareJoke(joke) },
-                            onCopy: { viewModel.copyJoke(joke) },
-                            onRate: { rating in viewModel.rateJoke(joke, rating: rating) },
-                            onSave: { viewModel.saveJoke(joke) },
-                            onView: { viewModel.markJokeViewed(joke) },
-                            counts: viewModel.counts(for: joke),
-                            onLaugh: { isOn in viewModel.laugh(joke, isOn: isOn, surface: "feed_card") },
-                            onSelect: { selectedJokeId = joke.id },
-                            isSelected: isSplit && selectedJokeId == joke.id
-                        )
-                        .onAppear {
-                            viewModel.markJokeImpression(joke)
-                        }
+        ScrollView {
+            LazyVStack(spacing: 16) {
+                ForEach(jokes) { joke in
+                    JokeCardView(
+                        joke: joke,
+                        onCopy: { viewModel.copyJoke(joke) },
+                        onRate: { rating in viewModel.rateJoke(joke, rating: rating) },
+                        onSave: { viewModel.saveJoke(joke) },
+                        onView: { viewModel.markJokeViewed(joke) },
+                        counts: viewModel.counts(for: joke),
+                        onLaugh: { isOn in viewModel.laugh(joke, isOn: isOn, surface: "feed_card") },
+                        onNotFunny: { viewModel.toggleNotFunny(joke, surface: "feed_card") }
+                    )
+                    .onAppear {
+                        viewModel.markJokeImpression(joke)
                     }
                 }
-                .padding(.horizontal)
-                .padding(.top, 8)
-                .padding(.bottom, 16)
             }
+            .padding(.horizontal)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
         }
         .environment(\.currentJokeDestination, destination)
         .environment(\.jokePagingList, jokes)

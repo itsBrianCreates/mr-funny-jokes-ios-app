@@ -19,36 +19,26 @@ enum ShareCardStyle: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The same colors as the full screen joke: Bold and Big face are its light
+    /// mode, Dark its dark mode. Light is the ink on white, with the punchline in
+    /// the character's color.
     func colors(for palette: JokePalette) -> JokeSurfaceColors {
         switch self {
         case .bold, .bigFace:
-            return JokeSurfaceColors(
-                background: self == .bigFace ? palette.portraitBackground : palette.color,
-                text: palette.onColor,
-                pill: palette.pillOnColor,
-                pillText: palette.onPillOnColor,
-                reply: palette.deep,
-                replyText: .white
-            )
+            return palette.fullScreenColors(isDark: false)
         case .light:
             return JokeSurfaceColors(
                 background: .white,
-                border: palette.color,
-                text: palette.inkOnLight,
-                pill: palette.color,
-                pillText: palette.onColor,
+                border: palette.bright,
+                text: palette.ink,
+                pill: palette.bright,
+                pillText: palette.ink,
                 reply: Color(hex: 0xEFECE6),
-                replyText: Color(hex: 0x1F1E1D)
+                replyText: Color(hex: 0x1F1E1D),
+                avatarRing: palette.bright
             )
         case .dark:
-            return JokeSurfaceColors(
-                background: palette.darkBackground,
-                text: .white,
-                pill: palette.pillOnDark,
-                pillText: palette.onPillOnDark,
-                reply: Color(hex: 0x34302C),
-                replyText: .white
-            )
+            return palette.fullScreenColors(isDark: true)
         }
     }
 }
@@ -197,7 +187,7 @@ struct JokeShareCardView: View {
                         .scaledToFill()
                         .frame(width: 104, height: 104)
                         .clipShape(Circle())
-                        .overlay(Circle().strokeBorder(style == .light ? palette.color : .white, lineWidth: 5))
+                        .overlay(Circle().strokeBorder(colors.avatarRing, lineWidth: 5))
                 }
                 tellerName
                 Spacer(minLength: 20)
@@ -222,15 +212,16 @@ struct JokeShareCardView: View {
 
     // MARK: Portrait
 
-    /// The character's portrait in the lower right. It is a square photo on the
-    /// character's color, so its top and left edges fade into the card.
+    /// The character, big, in the lower right, cut out of their photo so they
+    /// stand straight on the card's color with no circle, ring or edge. The cutouts
+    /// (`<imageName>Cutout`) are made from the square photos by
+    /// `scripts/cutout-characters.swift`.
     private func portrait(_ teller: JokeCharacter) -> some View {
-        Image(teller.imageName)
+        Image(teller.imageName + "Cutout")
             .resizable()
             .interpolation(.high)
             .scaledToFill()
             .frame(width: portraitSide, height: portraitSide)
-            .mask { PortraitEdgeFade() }
             .offset(x: portraitSide * 0.06, y: portraitSide * 0.05)
     }
 }

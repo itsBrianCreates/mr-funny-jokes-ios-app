@@ -8,9 +8,6 @@ struct SearchView: View {
     @State private var animateIcon = false
     @State private var lastJokesHash: Int = 0
 
-    /// Joke shown in the detail pane or sheet. An ID, so it always reads fresh data.
-    @State private var selectedJokeId: UUID?
-
     @Environment(\.openJokes) private var openJokes
 
     /// Cached firestoreIds of matching jokes (stable across refreshes)
@@ -77,10 +74,8 @@ struct SearchView: View {
             } else if searchResults.isEmpty {
                 noResultsState
             } else {
-                JokeListDetailView(viewModel: viewModel, selectedJokeId: $selectedJokeId) { isSplit in
-                    resultsList(isSplit: isSplit)
-                }
-                .environment(\.jokePagingList, searchResults)
+                resultsList
+                    .environment(\.jokePagingList, searchResults)
             }
         }
         // Always shown: the browse grid scrolls, and the default drawer hides until pulled down
@@ -143,22 +138,19 @@ struct SearchView: View {
         ContentUnavailableView.search(text: searchText)
     }
 
-    private func resultsList(isSplit: Bool) -> some View {
+    private var resultsList: some View {
         ScrollView {
             LazyVStack(spacing: 16) {
                 ForEach(searchResults) { joke in
                     JokeCardView(
                         joke: joke,
-                        isCopied: viewModel.copiedJokeId == joke.id,
-                        onShare: { viewModel.shareJoke(joke) },
                         onCopy: { viewModel.copyJoke(joke) },
                         onRate: { rating in viewModel.rateJoke(joke, rating: rating) },
                         onSave: { viewModel.saveJoke(joke) },
                         onView: {},
                         counts: viewModel.counts(for: joke),
                         onLaugh: { isOn in viewModel.laugh(joke, isOn: isOn, surface: "feed_card") },
-                        onSelect: { selectedJokeId = joke.id },
-                        isSelected: isSplit && selectedJokeId == joke.id
+                        onNotFunny: { viewModel.toggleNotFunny(joke, surface: "feed_card") }
                     )
                 }
             }

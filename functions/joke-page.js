@@ -28,8 +28,8 @@ const CHARACTERS = {
   mr_potty: { name: "Mr. Potty", image: "mr-potty.jpg", bg: "#4F270E", ink: "#FFF3DC", pill: "#FFF3DC", pillInk: "#50260E" },
 };
 
-function appStoreUrl() {
-  const params = new URLSearchParams({ ct: CAMPAIGN_TOKEN, mt: "8" });
+function appStoreUrl(campaign = CAMPAIGN_TOKEN) {
+  const params = new URLSearchParams({ ct: campaign, mt: "8" });
   if (PROVIDER_TOKEN && !PROVIDER_TOKEN.startsWith("REPLACE_")) params.set("pt", PROVIDER_TOKEN);
   return `https://apps.apple.com/app/id${APP_STORE_ID}?${params}`;
 }
@@ -85,7 +85,8 @@ function splitJoke(text, type) {
   return { setup, punchline, isKnockKnock, setupLines: lines(setup), punchlineLines: lines(punchline) };
 }
 
-function page({ title, description, url, image, theme, body, appArgument }) {
+/** `cta: false` leaves out "Get the app", for pages with a button of their own */
+function page({ title, description, url, image, theme, body, appArgument, cta = true }) {
   const smartBanner = `app-id=${APP_STORE_ID}${appArgument ? `, app-argument=${appArgument}` : ""}`;
   return `<!DOCTYPE html>
 <html lang="en">
@@ -148,7 +149,7 @@ h1.long{font-size:clamp(24px,7vw,34px)}
 <body>
 <main>
 ${body}
-<a class="cta" href="${escapeHtml(appStoreUrl())}">Get the app</a>
+${cta ? `<a class="cta" href="${escapeHtml(appStoreUrl())}">Get the app</a>` : ""}
 <p class="sub">Mr. Funny Jokes for iPhone · <a href="/privacy">Privacy</a></p>
 </main>
 </body>
@@ -261,4 +262,7 @@ function createHandler(db) {
   };
 }
 
-module.exports = { createHandler, homePage, jokePage, splitJoke, jokeIdFromPath, appStoreUrl };
+module.exports = {
+  createHandler, homePage, jokePage, splitJoke, jokeIdFromPath, appStoreUrl,
+  page, brand, escapeHtml, CHARACTERS, SITE,
+};

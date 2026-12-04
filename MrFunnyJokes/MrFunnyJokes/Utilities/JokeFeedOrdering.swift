@@ -14,10 +14,11 @@ enum JokeFeedOrdering {
     ///   - seenOrder: IDs of jokes whose card has been on screen, least recently seen first
     ///   - ratedIds: IDs of jokes the person has rated
     ///   - viewedIds: IDs of jokes the person has opened (punchline revealed)
-    /// - Returns: Newly added unseen jokes, then other unseen jokes, then jokes scrolled
-    ///   past but never opened, then jokes already opened or rated. The first two groups
-    ///   are shuffled; the last two run least recently seen first, so even a person who
-    ///   has seen everything gets the jokes they saw longest ago.
+    /// - Returns: Unseen jokes, then jokes scrolled past but never opened, then jokes
+    ///   already opened or rated. The unseen jokes take turns by teller, each teller
+    ///   leading with their newly added ones (`mixedByTeller`); the last two groups run
+    ///   least recently seen first, so even a person who has seen everything gets the
+    ///   jokes they saw longest ago.
     static func freshFirst(
         _ jokes: [Joke],
         seenOrder: [String],
@@ -50,9 +51,50 @@ enum JokeFeedOrdering {
             }
         }
 
-        return newlyAdded.shuffled()
-            + unseen.shuffled()
+        return mixedByTeller(newFirst: newlyAdded, then: unseen)
             + scrolledPast.sorted { $0.rank < $1.rank }.map(\.joke)
             + finished.sorted { $0.rank < $1.rank }.map(\.joke)
+    }
+
+    /// The tellers take turns, so a feed never opens on a run of one character.
+    ///
+    /// Putting every newly added joke first did that: when a batch of one teller's
+    /// jokes had just gone into the catalog, a new install opened on 20 or 30 pickup
+    /// lines in a row and looked like an app about nothing else. Here each teller's
+    /// own jokes are shuffled with their newly added ones first, and the feed deals
+    /// one from each teller per round, in a new order each round and never the same
+    /// teller twice running while another has jokes left. New jokes still surface
+    /// early, a few per teller at a time.
+    static func mixedByTeller(newFirst newlyAdded: [Joke], then unseen: [Joke]) -> [Joke] {
+        var queues: [String: [Joke]] = [:]
+        for joke in newlyAdded.shuffled() + unseen.shuffled() {
+            queues[tellerKey(joke), default: []].append(joke)
+        }
+        // Reversed so the next joke is popped off the end
+        for key in queues.keys { queues[key]?.reverse() }
+
+        var mixed: [Joke] = []
+        mixed.reserveCapacity(newlyAdded.count + unseen.count)
+        var lastTeller: String?
+
+        while !queues.isEmpty {
+            var round = queues.keys.shuffled()
+            // The teller who ended the last round doesn't start this one
+            if round.count > 1, round.first == lastTeller {
+                round.swapAt(0, 1)
+            }
+            for teller in round {
+                guard let joke = queues[teller]?.popLast() else { continue }
+                mixed.append(joke)
+                lastTeller = teller
+                if queues[teller]?.isEmpty ?? true { queues[teller] = nil }
+            }
+        }
+        return mixed
+    }
+
+    /// `character` holds an ID or a name depending on where the joke came from
+    private static func tellerKey(_ joke: Joke) -> String {
+        joke.teller?.id ?? joke.character ?? ""
     }
 }

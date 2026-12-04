@@ -39,6 +39,16 @@ final class AnalyticsService {
         ])
     }
 
+    /// Log when a joke is newly voted Not funny (the Horrible rating). Taking the vote
+    /// back logs nothing. Surface is "home_card", "full_screen" or "feed_card".
+    func logJokeNotFunny(jokeId: String, character: String, surface: String) {
+        Analytics.logEvent("joke_not_funny", parameters: [
+            "joke_id": jokeId,
+            "character": character,
+            "surface": surface
+        ])
+    }
+
     /// Log when a share sheet is opened for a joke's card image and link.
     /// Surface is "home_card", "full_screen", "more_menu", "style_picker" or "joke_sheet".
     func logShareStarted(jokeId: String, surface: String) {
@@ -91,6 +101,23 @@ final class AnalyticsService {
         Analytics.logEvent("review_prompted", parameters: [
             "app_version": appVersion,
             "positive_ratings": positiveRatings
+        ])
+    }
+
+    // MARK: - Newsletter Events
+
+    /// Log when the weekly email's sign-up sheet opens. Surface is "home_card" or "settings".
+    func logNewsletterSignupOpened(surface: String) {
+        Analytics.logEvent("newsletter_signup_opened", parameters: [
+            "surface": surface
+        ])
+    }
+
+    /// Log when a sign-up is sent (the confirmation email is on its way).
+    /// The address itself is never logged.
+    func logNewsletterSignupSent(surface: String) {
+        Analytics.logEvent("newsletter_signup_sent", parameters: [
+            "surface": surface
         ])
     }
 }

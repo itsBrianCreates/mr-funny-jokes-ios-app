@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "mr-love-cutout.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

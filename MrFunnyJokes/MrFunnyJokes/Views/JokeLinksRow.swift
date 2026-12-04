@@ -75,19 +75,25 @@ extension View {
 
 // MARK: - Joke Links Row
 
-/// Who told an opened joke, what kind it is and what it's about, as one row of chips.
-/// Every chip opens more jokes like this one: the teller's page, the joke type, a topic.
+/// What kind of joke an opened joke is and what it's about, as one row of chips.
+/// Every chip opens more jokes like this one: the joke type, a topic. The teller is
+/// not here: their picture above the joke opens their page.
 ///
 /// One rule for the row: if it's in a capsule, it's tappable. The page the person is
 /// already on shows as plain text instead. Chips that don't fit move into a "…" menu,
 /// so the row is always one line and never pushes the rating down.
 ///
-/// Used only after the punchline. Cards keep plain labels: the whole card is the button,
-/// and a topic there could give the joke away.
+/// Shown on the full screen joke, only after the punchline. Cards keep plain labels:
+/// a topic there could give the joke away.
 struct JokeLinksRow: View {
     let joke: Joke
-    /// Off where the teller's picture is already shown beside the row (wide layout)
-    var showsCharacterAvatar = true
+    /// Text and chip color on a painted background (the full screen joke), where the
+    /// system's label color and each link's own color can't be relied on to show
+    var tint: Color? = nil
+    /// A solid chip and its text color, for the same painted background. A wash of
+    /// `tint` behind small text was hard to read there.
+    var chipFill: Color? = nil
+    var chipText: Color? = nil
 
     @Environment(\.openJokes) private var openJokes
     @Environment(\.topicJokeCounts) private var topicJokeCounts
@@ -101,7 +107,6 @@ struct JokeLinksRow: View {
         let title: String
         var emoji: String?
         var systemImage: String?
-        var avatarImageName: String?
         let color: Color
         /// Nil for the page the person is already on: shown, but not a link
         let destination: JokeDestination?
@@ -112,18 +117,6 @@ struct JokeLinksRow: View {
     private var links: [Link] {
         var links: [Link] = []
         let character = joke.character.flatMap { JokeCharacter.find(byName: $0) }
-
-        if let character {
-            let destination = JokeDestination.character(character)
-            links.append(Link(
-                id: "character",
-                title: character.name,
-                avatarImageName: showsCharacterAvatar ? character.imageName : nil,
-                color: character.color,
-                destination: linkable(destination),
-                actionTitle: "More from \(character.name)"
-            ))
-        }
 
         // A teller with one joke type (Mr. Love and pickup lines) already leads to the
         // same jokes, so the type would be a second door to the same room
@@ -210,9 +203,9 @@ struct JokeLinksRow: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.footnote.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 30, height: 30)
-                        .background(Color.gray.opacity(0.15), in: Circle())
+                        .foregroundStyle(chipText ?? tint ?? .primary)
+                        .frame(width: 32, height: 32)
+                        .background(chipFill ?? (tint ?? .gray).opacity(0.15), in: Circle())
                         .frame(width: minimumTapSize, height: minimumTapSize)
                         .contentShape(Rectangle())
                 }
@@ -225,14 +218,6 @@ struct JokeLinksRow: View {
 
     private func chipLabel(_ link: Link, isLink: Bool) -> some View {
         HStack(spacing: 4) {
-            if let avatarImageName = link.avatarImageName {
-                Image(avatarImageName)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 18, height: 18)
-                    .clipShape(Circle())
-                    .accessibilityHidden(true)
-            }
             if let emoji = link.emoji {
                 Text(emoji)
                     .accessibilityHidden(true)
@@ -243,28 +228,23 @@ struct JokeLinksRow: View {
             }
             Text(link.title)
         }
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(isLink ? .primary : .secondary)
+        .font(tint == nil ? .footnote.weight(.medium) : .subheadline.weight(.semibold))
+        .foregroundStyle(isLink ? (chipText ?? tint ?? .primary) : (tint?.opacity(0.85) ?? .secondary))
         .lineLimit(1)
         .fixedSize()
         .padding(.horizontal, isLink ? 10 : 0)
         .padding(.vertical, 6)
         .background {
             if isLink {
-                Capsule().fill(link.color.opacity(0.15))
+                Capsule().fill(chipFill ?? (tint ?? link.color).opacity(0.15))
             }
         }
     }
 
     private func open(_ destination: JokeDestination) {
         HapticManager.shared.lightTap()
-        switch destination {
-        case .character(let character):
-            AnalyticsService.shared.logCharacterSelected(characterId: character.id)
-        case .topic(let topic):
+        if case .topic(let topic) = destination {
             AnalyticsService.shared.logTopicSelected(topicId: topic.id, source: "joke")
-        case .jokeType:
-            break
         }
         openJokes?(destination)
     }

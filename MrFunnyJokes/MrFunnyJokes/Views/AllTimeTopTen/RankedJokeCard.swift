@@ -4,13 +4,11 @@ import SwiftUI
 struct RankedJokeCard: View {
     let rankedJoke: RankedJoke
     let rankingType: RankingType
-    let isCopied: Bool
-    let onShare: () -> Void
     let onCopy: () -> Void
-    let onRate: (Int) -> Void
     let onSave: () -> Void
 
-    @State private var showingSheet = false
+    @Environment(\.openFullScreenJoke) private var openFullScreenJoke
+    @Environment(\.jokePagingList) private var pagingList
 
     /// The character associated with this joke, if any
     private var jokeCharacter: JokeCharacter? {
@@ -18,11 +16,15 @@ struct RankedJokeCard: View {
         return JokeCharacter.find(byName: characterName)
     }
 
+    private var isFirst: Bool { rankedJoke.rank == 1 }
+
+    private static let gold = Color(red: 1.0, green: 0.84, blue: 0.0)
+
     /// Badge color based on rank
     private var badgeColor: Color {
         switch rankedJoke.rank {
         case 1:
-            return Color(red: 1.0, green: 0.84, blue: 0.0) // Gold for #1
+            return Self.gold
         default:
             return Color.secondary.opacity(0.3) // Subtle gray for all others
         }
@@ -41,7 +43,8 @@ struct RankedJokeCard: View {
     var body: some View {
         Button {
             HapticManager.shared.mediumImpact()
-            showingSheet = true
+            // Full screen, swiping on through the rest of the Top 10
+            openFullScreenJoke?(rankedJoke.joke, list: pagingList)
         } label: {
             HStack(alignment: .top, spacing: 12) {
                 // Rank badge
@@ -51,7 +54,8 @@ struct RankedJokeCard: View {
                 VStack(alignment: .leading, spacing: 10) {
                     // Setup text
                     Text(rankedJoke.joke.cardText)
-                        .font(.body.weight(.medium))
+                        // The winner reads a size up from the rest
+                        .font(isFirst ? .title3.weight(.semibold) : .body.weight(.medium))
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -79,21 +83,18 @@ struct RankedJokeCard: View {
             }
             .padding()
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            // First place sits on a wash of gold with a gold edge
+            .background(Self.gold.opacity(isFirst ? 0.22 : 0), in: RoundedRectangle(cornerRadius: 16))
+            .overlay {
+                if isFirst {
+                    RoundedRectangle(cornerRadius: 16)
+                        .strokeBorder(Self.gold.opacity(0.9), lineWidth: 1.5)
+                }
+            }
             .shadow(color: .black.opacity(0.05), radius: 2, x: 0, y: 1)
         }
         .buttonStyle(.plain)
         .jokeCardMenu(joke: rankedJoke.joke, onCopy: onCopy, onSave: onSave)
-        .sheet(isPresented: $showingSheet) {
-            JokeDetailSheet(
-                joke: rankedJoke.joke,
-                isCopied: isCopied,
-                onDismiss: { showingSheet = false },
-                onShare: onShare,
-                onCopy: onCopy,
-                onRate: onRate,
-                onSave: onSave
-            )
-        }
     }
 }
 
@@ -104,33 +105,16 @@ struct RankBadge: View {
     let color: Color
     let textColor: Color
 
-    /// Size of the badge
+    /// The same size for every rank
     private let size: CGFloat = 36
 
-    /// Special icon for #1
-    private var isChampion: Bool {
-        rank == 1
-    }
-
     var body: some View {
-        ZStack {
-            // Background circle
-            Circle()
-                .fill(color)
-                .frame(width: size, height: size)
-
-            if isChampion {
-                // Trophy for #1
-                Image(systemName: "crown.fill")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(textColor)
-            } else {
-                // Rank number
-                Text("#\(rank)")
-                    .font(.system(size: rank < 10 ? 14 : 12, weight: .bold))
-                    .foregroundStyle(textColor)
-            }
-        }
+        // Every rank is a number, first place included: "#1" in black on gold
+        Text("#\(rank)")
+            .font(.system(size: rank < 10 ? 14 : 12, weight: .bold))
+            .foregroundStyle(textColor)
+            .frame(width: size, height: size)
+            .background(color, in: Circle())
     }
 }
 
@@ -152,10 +136,7 @@ struct RankBadge: View {
                     )
                 ),
                 rankingType: .hilarious,
-                isCopied: false,
-                onShare: {},
                 onCopy: {},
-                onRate: { _ in },
                 onSave: {}
             )
 
@@ -172,10 +153,7 @@ struct RankBadge: View {
                     )
                 ),
                 rankingType: .hilarious,
-                isCopied: false,
-                onShare: {},
                 onCopy: {},
-                onRate: { _ in },
                 onSave: {}
             )
 
@@ -192,10 +170,7 @@ struct RankBadge: View {
                     )
                 ),
                 rankingType: .hilarious,
-                isCopied: false,
-                onShare: {},
                 onCopy: {},
-                onRate: { _ in },
                 onSave: {}
             )
 
@@ -212,10 +187,7 @@ struct RankBadge: View {
                     )
                 ),
                 rankingType: .horrible,
-                isCopied: false,
-                onShare: {},
                 onCopy: {},
-                onRate: { _ in },
                 onSave: {}
             )
         }
