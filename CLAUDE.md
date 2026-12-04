@@ -98,6 +98,7 @@ Use native SwiftUI components. Do not invent custom implementations when a nativ
 | Search field pinned with `.navigationBarDrawer(displayMode: .always)` | The browse grid scrolls, and the default drawer hides the field until pulled down |
 | `Joke.id` derived from the Firestore ID | Same UUID every time a joke is decoded, so selection and scroll anchors survive a catalog sync |
 | Node.js 22 for Cloud Functions | Node.js 20 was retired by Google on 2026-10-30; nothing deploys on it |
+| Firestore rules allow only what the app does (`firestore.rules`) | Nobody signs in, so the rules can't tell the app from a stranger: they allow the shipped apps' exact writes and deny the rest. Jokes: read by all, never created or deleted, only `likes` / `dislikes` (one up or down, not below 0), `shares` (one up) and the three `rating_*` fields (one more rating of 1-5, average recomputed) may change. `rating_events`: write-only, shape checked, named `<device>_<joke>_<week>`, joke must exist. `daily_jokes`, `weekly_rankings`, `characters`: read-only. Newsletter collections and anything unlisted: closed. A new client write needs a rule and a test first, or it fails silently in the app. Tests: `cd tests/firestore-rules && npm install && npm test` (Firestore emulator, needs Java). Scripts and Cloud Functions use the Admin SDK and are not bound. Not stopped: someone scripting many single votes, which needs App Check |
 | @AppStorage for promo dismissal | Simple persistent state without extra infrastructure |
 | Seasonal demotion at filteredJokes level | Applied after all other filters; clean separation of concerns |
 | Scoped withAnimation over implicit .animation() | Prevents scroll container animation interference on iOS 18 |
@@ -347,4 +348,6 @@ Debug builds write every style and format for a spread of joke shapes (short, lo
 | `functions/daily-joke.js` | Picks the joke of the day into `daily_jokes` |
 | `functions/newsletter.js` | The weekly email: sign-up, confirm and unsubscribe pages, the issue builder and the sender |
 | `hosting/public/.well-known/apple-app-site-association` | Which links open the app (`/j/*`) |
+| `firestore.rules` | What the app and the public may read and write in Firestore |
+| `tests/firestore-rules/rules.test.js` | Emulator tests for the rules |
 | `Utilities/SeasonalHelper.swift` | Season detection and `Joke.isChristmasJoke` extension |

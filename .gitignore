@@ -75,6 +75,8 @@ scripts/migration-log-*.json
 
 # Cloud Functions
 functions/node_modules/
+tests/firestore-rules/node_modules/
+*-debug.log
 functions/.npm-cache/
 
 # App Store screenshots (large images); the captioning tool is kept
