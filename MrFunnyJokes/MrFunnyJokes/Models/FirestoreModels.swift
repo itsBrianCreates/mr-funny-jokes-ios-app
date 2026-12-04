@@ -43,6 +43,44 @@ struct FirestoreJoke: Codable, Identifiable {
 
     /// Converts Firestore joke to the app's Joke model
     func toJoke() -> Joke {
+        Joke(
+            firestoreId: id,
+            text: text,
+            type: type,
+            character: character,
+            tags: tags,
+            sfw: sfw,
+            source: source,
+            createdAt: createdAt,
+            ratingCount: ratingCount,
+            ratingAvg: ratingAvg,
+            likes: likes,
+            dislikes: dislikes,
+            shares: shares,
+            popularityScore: popularityScore
+        )
+    }
+}
+
+extension Joke {
+    /// A joke from its stored fields, whether they came from a Firestore document or
+    /// from the catalog file: `text` is split into setup and punchline here.
+    init(
+        firestoreId: String?,
+        text: String,
+        type: String,
+        character: String?,
+        tags: [String]?,
+        sfw: Bool?,
+        source: String?,
+        createdAt: Date?,
+        ratingCount: Int?,
+        ratingAvg: Double?,
+        likes: Int?,
+        dislikes: Int?,
+        shares: Int?,
+        popularityScore: Double?
+    ) {
         var category = JokeCategory.fromFirestoreType(type)
 
         // Detect knock-knock jokes by text content, regardless of stored type
@@ -53,12 +91,12 @@ struct FirestoreJoke: Codable, Identifiable {
 
         let (setup, punchline) = JokeTextParser.split(text, isKnockKnock: category == .knockKnock)
 
-        return Joke(
-            id: id.map(Joke.stableID(forFirestoreId:)) ?? UUID(),
+        self.init(
+            id: firestoreId.map(Joke.stableID(forFirestoreId:)) ?? UUID(),
             category: category,
             setup: setup,
             punchline: punchline,
-            firestoreId: id,
+            firestoreId: firestoreId,
             character: character,
             tags: tags,
             sfw: sfw ?? true,

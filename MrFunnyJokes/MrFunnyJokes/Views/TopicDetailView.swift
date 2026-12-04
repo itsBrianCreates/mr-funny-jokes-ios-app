@@ -46,12 +46,7 @@ private struct JokeCollectionPage: View {
 
     private var jokes: [Joke] {
         guard let orderedJokeIds else { return [] }
-
-        var jokesById: [String: Joke] = [:]
-        for joke in viewModel.jokes {
-            jokesById[joke.firestoreId ?? joke.id.uuidString] = joke
-        }
-        return orderedJokeIds.compactMap { jokesById[$0] }
+        return viewModel.jokes(withIds: orderedJokeIds)
     }
 
     var body: some View {

@@ -83,6 +83,7 @@
 		A10000000000000000000140 /* JokeEngagement.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000140 /* JokeEngagement.swift */; };
 		A10000000000000000000141 /* JokePalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000141 /* JokePalette.swift */; };
 		A10000000000000000000142 /* ShareCardDebugRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000142 /* ShareCardDebugRenderer.swift */; };
+		A10000000000000000000199 /* CatalogBenchmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000199 /* CatalogBenchmark.swift */; };
 		A10000000000000000000143 /* JokeShareService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000143 /* JokeShareService.swift */; };
 		A10000000000000000000144 /* JokeActionButtons.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000144 /* JokeActionButtons.swift */; };
 		A10000000000000000000145 /* JokeFullScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000145 /* JokeFullScreenView.swift */; };
@@ -187,6 +188,7 @@
 		A20000000000000000000140 /* JokeEngagement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JokeEngagement.swift; sourceTree = "<group>"; };
 		A20000000000000000000141 /* JokePalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JokePalette.swift; sourceTree = "<group>"; };
 		A20000000000000000000142 /* ShareCardDebugRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareCardDebugRenderer.swift; sourceTree = "<group>"; };
+		A20000000000000000000199 /* CatalogBenchmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogBenchmark.swift; sourceTree = "<group>"; };
 		A20000000000000000000143 /* JokeShareService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JokeShareService.swift; sourceTree = "<group>"; };
 		A20000000000000000000144 /* JokeActionButtons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JokeActionButtons.swift; sourceTree = "<group>"; };
 		A20000000000000000000145 /* JokeFullScreenView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JokeFullScreenView.swift; sourceTree = "<group>"; };
@@ -340,6 +342,7 @@
 			children = (
 				A20000000000000000000141 /* JokePalette.swift */,
 				A20000000000000000000142 /* ShareCardDebugRenderer.swift */,
+				A20000000000000000000199 /* CatalogBenchmark.swift */,
 				A20000000000000000000013 /* Color+Extensions.swift */,
 				A20000000000000000000014 /* HapticManager.swift */,
 				A20000000000000000000015 /* SeasonalHelper.swift */,
@@ -553,6 +556,7 @@
 				A10000000000000000000140 /* JokeEngagement.swift in Sources */,
 				A10000000000000000000141 /* JokePalette.swift in Sources */,
 				A10000000000000000000142 /* ShareCardDebugRenderer.swift in Sources */,
+				A10000000000000000000199 /* CatalogBenchmark.swift in Sources */,
 				A10000000000000000000143 /* JokeShareService.swift in Sources */,
 				A10000000000000000000144 /* JokeActionButtons.swift in Sources */,
 				A10000000000000000000145 /* JokeFullScreenView.swift in Sources */,

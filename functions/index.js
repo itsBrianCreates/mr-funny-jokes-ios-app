@@ -7,6 +7,8 @@
  * - aggregateRankings: Scheduled function (daily at midnight ET)
  * - triggerAggregation: HTTP endpoint for manual triggering
  * - pickDailyJoke: Scheduled function (daily at 3am ET), fills daily_jokes (see daily-joke.js)
+ * - publishJokeCatalog: Scheduled function (daily at 2am ET), writes the whole catalog as one file (see catalog.js)
+ * - jokeCatalog: serves that file at mrfunnyjokes.app/catalog/jokes.json
  * - jokePage: the mrfunnyjokes.app website
  * - newsletter: sign-up, confirm and unsubscribe for the weekly email (see newsletter.js)
  * - sendNewsletter: Scheduled function (daily at 9am ET), drafts and sends the weekly email
@@ -286,6 +288,28 @@ exports.pickDailyJoke = onSchedule({
     throw error; // Re-throw to trigger retry
   }
 });
+
+// ============================================
+// The joke catalog as one file (see catalog.js)
+// Rebuilt daily at 2am ET; the app downloads it instead of reading every joke.
+// Served through the Firebase Hosting rewrite "/catalog/jokes.json".
+// ============================================
+const { publishCatalog, loadCatalog, createHandler: createCatalogHandler } = require("./catalog");
+exports.publishJokeCatalog = onSchedule({
+  schedule: "0 2 * * *",
+  timeZone: "America/New_York",
+  retryCount: 3,
+  memory: "512MiB"
+}, async () => {
+  try {
+    const summary = await publishCatalog(db);
+    logger.info("Joke catalog file published", summary);
+  } catch (error) {
+    logger.error("Publishing the joke catalog file failed", { error: error.message, stack: error.stack });
+    throw error; // Re-throw to trigger retry
+  }
+});
+exports.jokeCatalog = onRequest({ memory: "256MiB", maxInstances: 10 }, createCatalogHandler(() => loadCatalog(db)));
 
 // ============================================
 // HTTP FUNCTION: mrfunnyjokes.app website

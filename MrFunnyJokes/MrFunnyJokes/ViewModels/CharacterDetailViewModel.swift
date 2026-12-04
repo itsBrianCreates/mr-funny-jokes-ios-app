@@ -11,9 +11,13 @@ extension Notification.Name {
 /// ViewModel for managing character detail view state and data
 @MainActor
 final class CharacterDetailViewModel: ObservableObject {
-    @Published var jokes: [Joke] = []
+    @Published var jokes: [Joke] = [] {
+        didSet { keptFilteredJokes = nil }
+    }
     @Published var isLoading = false
-    @Published var selectedJokeType: JokeCategory? = nil
+    @Published var selectedJokeType: JokeCategory? = nil {
+        didSet { keptFilteredJokes = nil }
+    }
     @Published var copiedJokeId: UUID?
 
     let character: JokeCharacter
@@ -35,21 +39,29 @@ final class CharacterDetailViewModel: ObservableObject {
         storage.markViewed(firestoreId: joke.firestoreId)
     }
 
+    /// The page's list, kept until the jokes or the joke type change: the view reads
+    /// it several times on every redraw
+    private var keptFilteredJokes: [Joke]?
+
     /// Filtered jokes based on selected joke type
     var filteredJokes: [Joke] {
-        let categoryFiltered: [Joke]
-        if let category = selectedJokeType {
-            categoryFiltered = jokes.filter { $0.category == category }
-        } else {
-            categoryFiltered = jokes
-        }
+        if let keptFilteredJokes { return keptFilteredJokes }
 
         // MARK: - Seasonal Content Ranking
         // Holiday jokes outside their season (see `Joke.isOutOfSeason`) go to the bottom
         let now = Date()
-        let inSeason = categoryFiltered.filter { !$0.isOutOfSeason(on: now) }
-        let outOfSeason = categoryFiltered.filter { $0.isOutOfSeason(on: now) }
-        return inSeason + outOfSeason
+        var inSeason: [Joke] = []
+        var outOfSeason: [Joke] = []
+        for joke in jokes where selectedJokeType == nil || joke.category == selectedJokeType {
+            if joke.isOutOfSeason(on: now) {
+                outOfSeason.append(joke)
+            } else {
+                inSeason.append(joke)
+            }
+        }
+        let result = inSeason + outOfSeason
+        keptFilteredJokes = result
+        return result
     }
 
     /// Available joke types for this character (based on character's allowed categories)
@@ -100,13 +112,15 @@ final class CharacterDetailViewModel: ObservableObject {
             catalogJokes = catalog.starterJokes()
         }
 
-        // Apply user ratings and save state
+        // Apply user ratings and save state (one read for the whole page, not two per joke)
+        let (ratings, savedIds) = storage.ratingsAndSavedIds()
         let characterJokes = catalogJokes
             .filter { $0.character == character.id }
             .map { joke -> Joke in
+                let key = joke.firestoreId ?? joke.id.uuidString
                 var mutableJoke = joke
-                mutableJoke.userRating = storage.getRating(for: joke.id, firestoreId: joke.firestoreId)
-                mutableJoke.isSaved = storage.isJokeSaved(firestoreId: joke.firestoreId ?? joke.id.uuidString)
+                mutableJoke.userRating = ratings[key]
+                mutableJoke.isSaved = savedIds.contains(key)
                 return mutableJoke
             }
 

@@ -61,20 +61,38 @@ extension JokeTopic {
         JokeTopic(id: "movies", name: "Movies", emoji: "🎬", tags: ["movies"], color: .gray),
     ]
 
+    /// For each tag, the topics it belongs to, as bits numbered by place in `all`
+    private static let topicBitsByTag: [String: UInt64] = {
+        var bits: [String: UInt64] = [:]
+        for (index, topic) in all.enumerated() {
+            for tag in topic.tags {
+                bits[tag, default: 0] |= 1 << UInt64(index)
+            }
+        }
+        return bits
+    }()
+
     /// The topics worth showing for a catalog, with how many jokes each has:
     /// in-season topics first, then the biggest.
     static func browsable(in jokes: [Joke], on date: Date = Date()) -> [(topic: JokeTopic, count: Int)] {
-        var counts: [String: Int] = [:]
+        var counts = [Int](repeating: 0, count: all.count)
         for joke in jokes {
-            for topic in all where topic.contains(joke) {
-                counts[topic.id, default: 0] += 1
+            guard let tags = joke.tags else { continue }
+            // One bit per topic, so a joke tagged "science" and "technology" counts once
+            var topics: UInt64 = 0
+            for tag in tags {
+                topics |= topicBitsByTag[tag] ?? 0
+            }
+            while topics != 0 {
+                counts[topics.trailingZeroBitCount] += 1
+                topics &= topics - 1
             }
         }
 
-        return all
-            .compactMap { topic -> (topic: JokeTopic, count: Int)? in
-                guard let count = counts[topic.id], count >= minimumJokes else { return nil }
-                return (topic, count)
+        return all.enumerated()
+            .compactMap { index, topic -> (topic: JokeTopic, count: Int)? in
+                guard counts[index] >= minimumJokes else { return nil }
+                return (topic, counts[index])
             }
             .sorted { first, second in
                 let firstInSeason = first.topic.isInSeason(date)

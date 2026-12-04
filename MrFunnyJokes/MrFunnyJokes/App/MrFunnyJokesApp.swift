@@ -86,7 +86,11 @@ struct RootView: View {
             // JokeViewModel() triggers FirestoreService.shared init which is heavy
             // on first launch — this keeps it off the initial render path.
             DispatchQueue.main.async {
-                jokeViewModel = JokeViewModel()
+                let viewModel = JokeViewModel()
+                jokeViewModel = viewModel
+                #if DEBUG
+                CatalogBenchmark.runIfRequested(with: viewModel)
+                #endif
             }
         }
     }
@@ -241,11 +245,7 @@ struct MainContentView: View {
 
     /// Joke counts for the topics that have a page, for "More like this" chips
     private var topicJokeCounts: [String: Int] {
-        var counts: [String: Int] = [:]
-        for entry in JokeTopic.browsable(in: jokeViewModel.jokes) {
-            counts[entry.topic.id] = entry.count
-        }
-        return counts
+        jokeViewModel.topicJokeCounts
     }
 
     // MARK: - Deep Linking

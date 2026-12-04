@@ -4,7 +4,14 @@ import Combine
 
 @MainActor
 final class JokeViewModel: ObservableObject {
-    @Published var jokes: [Joke] = []
+    @Published var jokes: [Joke] = [] {
+        didSet {
+            // Any change can alter what the lists hold; only a change to which jokes
+            // there are, or their order, alters the index, topics and search text
+            lists = nil
+            if !isEditingInPlace { catalogFacts = nil }
+        }
+    }
     @Published var selectedCategory: JokeCategory? = nil
     @Published var isLoading = false
     @Published var isRefreshing = false
@@ -64,40 +71,208 @@ final class JokeViewModel: ObservableObject {
     /// Coming back after this long counts as a new visit and gets a fresh feed
     private let freshFeedInterval: TimeInterval = 30 * 60
 
+    // MARK: - Lists Worked Out From `jokes`
+
+    // Views read these lists every time they redraw, several times each. Working them
+    // out is a pass over the whole catalog, so each is worked out once and kept until
+    // `jokes` changes (or the day does, since a holiday's season can start or end).
+
+    /// Lists that hold jokes, so any change to a joke (a rating, a save) clears them
+    private struct Lists {
+        var filtered: [JokeCategory?: [Joke]] = [:]
+        var withoutJokeOfTheDay: (category: JokeCategory?, jokeId: UUID, jokes: [Joke])?
+        var saved: [Joke]?
+        let goodUntil: Date
+    }
+
+    /// What depends only on which jokes are in `jokes` and in what order
+    private struct CatalogFacts {
+        var indexByKey: [String: Int]?
+        var topics: [(topic: JokeTopic, count: Int)]?
+        var topicCounts: [String: Int]?
+        var searchText: [ContiguousArray<UInt8>]?
+        let goodUntil: Date
+    }
+
+    private var lists: Lists?
+    private var catalogFacts: CatalogFacts?
+
+    /// True while one joke's rating or saved state is being set: the index, topic
+    /// counts and search text stay good
+    private var isEditingInPlace = false
+
+    private static func endOfToday() -> Date {
+        let now = Date()
+        return Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now)) ?? now.addingTimeInterval(3600)
+    }
+
+    private func currentLists() -> Lists {
+        if let lists, Date() < lists.goodUntil { return lists }
+        let fresh = Lists(goodUntil: Self.endOfToday())
+        lists = fresh
+        return fresh
+    }
+
+    private func currentFacts() -> CatalogFacts {
+        if let catalogFacts, Date() < catalogFacts.goodUntil { return catalogFacts }
+        let fresh = CatalogFacts(goodUntil: Self.endOfToday())
+        catalogFacts = fresh
+        return fresh
+    }
+
+    /// Sets one joke's rating or saved state without throwing away what doesn't depend on it
+    private func editJoke(at index: Int, _ change: (inout Joke) -> Void) {
+        isEditingInPlace = true
+        change(&jokes[index])
+        isEditingInPlace = false
+    }
+
+    /// Where each joke is in `jokes`, by Firestore ID (by `id` for a joke without one)
+    private var indexByKey: [String: Int] {
+        if let index = currentFacts().indexByKey { return index }
+        var index: [String: Int] = [:]
+        index.reserveCapacity(jokes.count)
+        for (position, joke) in jokes.enumerated() {
+            let key = joke.firestoreId ?? joke.id.uuidString
+            if index[key] == nil { index[key] = position }
+        }
+        catalogFacts?.indexByKey = index
+        return index
+    }
+
+    /// Where this joke is in `jokes`: matched by Firestore ID, or by `id` when either
+    /// side has none
+    private func index(of joke: Joke) -> Int? {
+        if let id = joke.firestoreId, let index = indexByKey[id] { return index }
+        return jokes.firstIndex {
+            if let id = joke.firestoreId, let otherId = $0.firestoreId { return id == otherId }
+            return $0.id == joke.id
+        }
+    }
+
+    private func index(firestoreId: String?, jokeId: UUID?) -> Int? {
+        if let firestoreId, let index = indexByKey[firestoreId] { return index }
+        return jokes.firstIndex {
+            if let firestoreId, let otherId = $0.firestoreId { return firestoreId == otherId }
+            if let jokeId { return $0.id == jokeId }
+            return false
+        }
+    }
+
+    /// The jokes with these IDs (Firestore ID, or `id` for a joke without one), in the
+    /// IDs' order, as they are now: ratings and saves included
+    func jokes(withIds ids: [String]) -> [Joke] {
+        let index = indexByKey
+        return ids.compactMap { id in index[id].map { jokes[$0] } }
+    }
+
     /// The feed. `jokes` is already in fresh-first order (see `showFreshFeed`), and that
     /// order holds until the next fresh feed so nothing moves while the person scrolls.
     var filteredJokes: [Joke] {
-        // Step 1: Apply category filter if selected
-        let categoryFiltered: [Joke]
-        if let category = selectedCategory {
-            categoryFiltered = jokes.filter { $0.category == category }
-        } else {
-            categoryFiltered = jokes
-        }
+        filteredJokes(ofType: selectedCategory)
+    }
+
+    private func filteredJokes(ofType category: JokeCategory?) -> [Joke] {
+        if let kept = currentLists().filtered[category] { return kept }
 
         // MARK: - Seasonal Content Ranking
-        // Step 2: Holiday jokes outside their season (see `Joke.isOutOfSeason`) go to the bottom
+        // Holiday jokes outside their season (see `Joke.isOutOfSeason`) go to the bottom
         let now = Date()
-        let inSeason = categoryFiltered.filter { !$0.isOutOfSeason(on: now) }
-        let outOfSeason = categoryFiltered.filter { $0.isOutOfSeason(on: now) }
-        return inSeason + outOfSeason
+        var inSeason: [Joke] = []
+        var outOfSeason: [Joke] = []
+        inSeason.reserveCapacity(jokes.count)
+        for joke in jokes where category == nil || joke.category == category {
+            if joke.isOutOfSeason(on: now) {
+                outOfSeason.append(joke)
+            } else {
+                inSeason.append(joke)
+            }
+        }
+        let result = inSeason + outOfSeason
+        lists?.filtered[category] = result
+        return result
+    }
+
+    /// The feed without one joke: Home shows the joke of the day in its own card
+    func filteredJokes(without joke: Joke) -> [Joke] {
+        if let kept = currentLists().withoutJokeOfTheDay, kept.category == selectedCategory, kept.jokeId == joke.id {
+            return kept.jokes
+        }
+        let result = filteredJokes.filter { $0.id != joke.id }
+        lists?.withoutJokeOfTheDay = (selectedCategory, joke.id, result)
+        return result
     }
 
     /// The Home feed's order with no joke-type filter: what follows a joke opened
     /// full screen from outside a list
     var homeFeedOrder: [Joke] {
-        let now = Date()
-        return jokes.filter { !$0.isOutOfSeason(on: now) } + jokes.filter { $0.isOutOfSeason(on: now) }
+        filteredJokes(ofType: nil)
     }
 
     // Jokes that have been saved by the user (sorted by most recently saved)
     var savedJokes: [Joke] {
-        let saved = jokes.filter { $0.isSaved }
-        return saved.sorted { joke1, joke2 in
-            let t1 = storage.getSavedTimestamp(for: joke1.firestoreId ?? joke1.id.uuidString) ?? 0
-            let t2 = storage.getSavedTimestamp(for: joke2.firestoreId ?? joke2.id.uuidString) ?? 0
-            return t1 > t2  // Most recently saved first
+        if let kept = currentLists().saved { return kept }
+
+        let timestamps = storage.savedTimestamps()
+        let result = jokes
+            .filter { $0.isSaved }
+            .map { joke in (joke: joke, savedAt: timestamps[joke.firestoreId ?? joke.id.uuidString] ?? 0) }
+            .sorted { $0.savedAt > $1.savedAt }  // Most recently saved first
+            .map(\.joke)
+        lists?.saved = result
+        return result
+    }
+
+    // MARK: - Topics
+
+    /// The topics worth showing, with how many jokes each has (see `JokeTopic.browsable`)
+    var browsableTopics: [(topic: JokeTopic, count: Int)] {
+        if let kept = currentFacts().topics { return kept }
+        let topics = JokeTopic.browsable(in: jokes)
+        catalogFacts?.topics = topics
+        return topics
+    }
+
+    /// Joke counts for the topics that have a page, by topic ID
+    var topicJokeCounts: [String: Int] {
+        if let kept = currentFacts().topicCounts { return kept }
+        var counts: [String: Int] = [:]
+        for entry in browsableTopics {
+            counts[entry.topic.id] = entry.count
         }
+        catalogFacts?.topicCounts = counts
+        return counts
+    }
+
+    /// The topic to feature on Home right now, if a seasonal one is in season and has enough jokes
+    var inSeasonTopic: (topic: JokeTopic, count: Int)? {
+        let now = Date()
+        return browsableTopics.first { $0.topic.isInSeason(now) }
+    }
+
+    // MARK: - Search
+
+    /// Firestore IDs of the jokes matching `query`, most popular first
+    func searchJokeIds(matching query: String) -> [String] {
+        let needle = JokeSearch.normalized(query)
+        guard !needle.isEmpty else { return [] }
+
+        let searchText: [ContiguousArray<UInt8>]
+        if let kept = currentFacts().searchText {
+            searchText = kept
+        } else {
+            searchText = jokes.map(JokeSearch.text(of:))
+            catalogFacts?.searchText = searchText
+        }
+
+        let needleBytes = ContiguousArray(needle.utf8)
+        var matches: [Joke] = []
+        for (index, text) in searchText.enumerated() where JokeSearch.matches(text, query: needle, queryBytes: needleBytes) {
+            matches.append(jokes[index])
+        }
+        return matches
+            .sorted { $0.popularityScore > $1.popularityScore }
+            .compactMap { $0.firestoreId }
     }
 
     /// Sort jokes by rating timestamp (most recently rated first)
@@ -122,8 +297,8 @@ final class JokeViewModel: ObservableObject {
         guard let id = jokeOfTheDayId else { return nil }
 
         // First, try to find the joke in our array by firestoreId
-        if let joke = jokes.first(where: { $0.firestoreId == id }) {
-            return joke
+        if let index = indexByKey[id], jokes[index].firestoreId == id {
+            return jokes[index]
         }
 
         // Fallback: reconstruct from shared storage data
@@ -209,7 +384,7 @@ final class JokeViewModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] notification in
                 guard let self, let id = notification.userInfo?["firestoreId"] as? String else { return }
-                let joke = self.jokes.first { $0.firestoreId == id } ?? self.jokeOfTheDay ?? self.linkedJoke
+                let joke = self.jokes(withIds: [id]).first ?? self.jokeOfTheDay ?? self.linkedJoke
                 var counts = self.liveCounts[id] ?? JokeCounts(laughs: joke?.likes ?? 0, shares: joke?.shares ?? 0, horribles: joke?.dislikes ?? 0)
                 counts.shares += 1
                 self.liveCounts[id] = counts
@@ -221,6 +396,7 @@ final class JokeViewModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.lastBackgroundedAt = Date()
+                self?.storage.saveImpressionsNow()
             }
             .store(in: &cancellables)
 
@@ -254,23 +430,11 @@ final class JokeViewModel: ObservableObject {
         let jokeData = userInfo["jokeData"] as? Data
 
         // Find and update the joke in our array
-        let jokeIndex = jokes.firstIndex(where: {
-            if let fid = firestoreId, let otherFid = $0.firestoreId {
-                return fid == otherFid
-            }
-            if let jid = jokeId {
-                return $0.id == jid
-            }
-            return false
-        })
+        let jokeIndex = index(firestoreId: firestoreId, jokeId: jokeId)
 
         if let index = jokeIndex {
             // Joke exists in array - update its rating
-            if rating == 0 {
-                jokes[index].userRating = nil
-            } else {
-                jokes[index].userRating = rating
-            }
+            editJoke(at: index) { $0.userRating = rating == 0 ? nil : rating }
         } else if rating != 0, let data = jokeData {
             // Joke not in array and rating is being set (not cleared)
             // Decode the joke from notification data and add it to the array
@@ -345,6 +509,7 @@ final class JokeViewModel: ObservableObject {
     /// edited jokes update in place, new ones go after everything already in the feed.
     private func mergeCatalogKeepingOrder(_ catalogJokes: [Joke]) {
         var freshById: [String: Joke] = [:]
+        freshById.reserveCapacity(catalogJokes.count)
         for joke in applyingUserState(to: catalogJokes) {
             if let id = joke.firestoreId { freshById[id] = joke }
         }
@@ -371,10 +536,13 @@ final class JokeViewModel: ObservableObject {
 
     /// Ratings and saves live in local storage, not in the catalog
     private func applyingUserState(to jokes: [Joke]) -> [Joke] {
-        jokes.map { joke in
+        // One read for the whole list, not two per joke
+        let (ratings, savedIds) = storage.ratingsAndSavedIds()
+        return jokes.map { joke in
+            let key = joke.firestoreId ?? joke.id.uuidString
             var mutableJoke = joke
-            mutableJoke.userRating = storage.getRating(for: joke.id, firestoreId: joke.firestoreId)
-            mutableJoke.isSaved = storage.isJokeSaved(firestoreId: joke.firestoreId ?? joke.id.uuidString)
+            mutableJoke.userRating = ratings[key]
+            mutableJoke.isSaved = savedIds.contains(key)
             return mutableJoke
         }
     }
@@ -659,11 +827,8 @@ final class JokeViewModel: ObservableObject {
 
     /// The freshest copy of a joke: its rating and saved state as they are now
     func joke(matching joke: Joke) -> Joke? {
-        if let found = jokes.first(where: {
-            if let id = joke.firestoreId, let otherId = $0.firestoreId { return id == otherId }
-            return $0.id == joke.id
-        }) {
-            return found
+        if let index = index(of: joke) {
+            return jokes[index]
         }
         if let jokeOfTheDay, jokeOfTheDay.id == joke.id || (joke.firestoreId != nil && jokeOfTheDay.firestoreId == joke.firestoreId) {
             return jokeOfTheDay
@@ -674,7 +839,7 @@ final class JokeViewModel: ObservableObject {
     /// The joke a shared link points at: from the catalog on the device when it's
     /// there, otherwise straight from Firestore. Nil when there is no such joke.
     func jokeForLink(firestoreId: String) async -> Joke? {
-        if let local = jokes.first(where: { $0.firestoreId == firestoreId }) ?? catalog.jokes.first(where: { $0.firestoreId == firestoreId }) {
+        if let local = jokes(withIds: [firestoreId]).first ?? catalog.jokes.first(where: { $0.firestoreId == firestoreId }) {
             return applyingUserState(to: [local]).first
         }
         guard let fetched = try? await firestoreService.fetchJoke(byId: firestoreId) else { return nil }
@@ -690,12 +855,7 @@ final class JokeViewModel: ObservableObject {
 
         // Find joke index using firestoreId (stable) or fallback to UUID
         // This handles cases where jokes array was refreshed and UUIDs changed
-        let jokeIndex = jokes.firstIndex(where: {
-            if let firestoreId = joke.firestoreId, let otherFirestoreId = $0.firestoreId {
-                return firestoreId == otherFirestoreId
-            }
-            return $0.id == joke.id
-        })
+        let jokeIndex = index(of: joke)
 
         applyLikesDelta(
             for: joke,
@@ -706,7 +866,7 @@ final class JokeViewModel: ObservableObject {
         if rating == 0 {
             storage.removeRating(for: joke.id, firestoreId: joke.firestoreId)
             if let index = jokeIndex {
-                jokes[index].userRating = nil
+                editJoke(at: index) { $0.userRating = nil }
             }
         } else {
             let clampedRating = min(max(rating, 1), 5)
@@ -717,7 +877,7 @@ final class JokeViewModel: ObservableObject {
             storage.saveRating(for: joke.id, firestoreId: joke.firestoreId, rating: clampedRating)
             let previousRating = jokeIndex.map { jokes[$0].userRating } ?? joke.userRating
             if let index = jokeIndex {
-                jokes[index].userRating = clampedRating
+                editJoke(at: index) { $0.userRating = clampedRating }
             } else {
                 // Joke not in array (e.g., Joke of the Day from cache)
                 // Add it to the array so it appears in the Me tab and triggers UI update
@@ -771,15 +931,10 @@ final class JokeViewModel: ObservableObject {
         }
 
         // Update local state with animation
-        let jokeIndex = jokes.firstIndex(where: {
-            if let firestoreId = joke.firestoreId, let otherFirestoreId = $0.firestoreId {
-                return firestoreId == otherFirestoreId
-            }
-            return $0.id == joke.id
-        })
+        let jokeIndex = index(of: joke)
 
         if let index = jokeIndex {
-            withAnimation { jokes[index].isSaved = !currentlySaved }
+            withAnimation { editJoke(at: index) { $0.isSaved = !currentlySaved } }
         } else {
             // Joke not in array - add it
             var mutableJoke = joke
@@ -820,15 +975,8 @@ final class JokeViewModel: ObservableObject {
         storage.unsaveJoke(firestoreId: key)
 
         // Update local state with animation
-        let jokeIndex = jokes.firstIndex(where: {
-            if let firestoreId = joke.firestoreId, let otherFirestoreId = $0.firestoreId {
-                return firestoreId == otherFirestoreId
-            }
-            return $0.id == joke.id
-        })
-
-        if let index = jokeIndex {
-            withAnimation { jokes[index].isSaved = false }
+        if let index = index(of: joke) {
+            withAnimation { editJoke(at: index) { $0.isSaved = false } }
         }
 
         // Post notification to sync with other ViewModels
@@ -855,19 +1003,11 @@ final class JokeViewModel: ObservableObject {
         let jokeData = userInfo["jokeData"] as? Data
 
         // Find and update the joke in our array
-        let jokeIndex = jokes.firstIndex(where: {
-            if let fid = firestoreId, let otherFid = $0.firestoreId {
-                return fid == otherFid
-            }
-            if let jid = jokeId {
-                return $0.id == jid
-            }
-            return false
-        })
+        let jokeIndex = index(firestoreId: firestoreId, jokeId: jokeId)
 
         if let index = jokeIndex {
             // Joke exists in array - update its save state
-            withAnimation { jokes[index].isSaved = isSaved }
+            withAnimation { editJoke(at: index) { $0.isSaved = isSaved } }
         } else if isSaved, let data = jokeData {
             // Joke not in array and is being saved
             // Decode the joke from notification data and add it to the array
@@ -959,3 +1099,15 @@ final class JokeViewModel: ObservableObject {
         sharedStorage.saveFallbackJokes(Array(fallbackJokes))
     }
 }
+
+#if DEBUG
+// MARK: - Benchmark Hooks
+
+extension JokeViewModel {
+    /// Rebuilds the feed from the catalog on the device, as a launch or pull-to-refresh does
+    func benchmarkShowFreshFeed() { showFreshFeed(from: catalog.jokes) }
+
+    /// Merges the catalog into the feed on screen, as a late download does
+    func benchmarkMergeCatalog() { mergeCatalogKeepingOrder(catalog.jokes) }
+}
+#endif
