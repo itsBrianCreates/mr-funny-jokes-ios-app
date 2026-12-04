@@ -9,6 +9,12 @@ import Foundation
 final class NewsletterService {
     static let shared = NewsletterService()
 
+    /// The one switch for the weekly email. While false the app shows no way to sign
+    /// up: no Home card and no Settings row. The form, the service and the backend
+    /// (`functions/newsletter.js`) are all kept. Set to true once the functions are
+    /// deployed and `mrfunnyjokes.app/newsletter` answers.
+    static let isAvailable = false
+
     /// `UserDefaults` key: the sign-up form was sent from this device
     static let signedUpKey = "newsletterSignedUp"
     /// `UserDefaults` key: the Home card was closed

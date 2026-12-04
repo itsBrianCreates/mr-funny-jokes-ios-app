@@ -37,7 +37,8 @@ struct JokeFeedView: View {
     /// Show the weekly email card only when viewing "All" jokes, until it is closed
     /// or the sign-up is sent
     private var showNewsletterPromo: Bool {
-        viewModel.selectedCategory == nil && !newsletterPromoDismissed && !newsletterSignedUp
+        NewsletterService.isAvailable
+            && viewModel.selectedCategory == nil && !newsletterPromoDismissed && !newsletterSignedUp
     }
 
     /// Show YouTube promo card only when viewing "All" jokes and not dismissed.

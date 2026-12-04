@@ -11,7 +11,9 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 notificationSection
-                newsletterSection
+                if NewsletterService.isAvailable {
+                    newsletterSection
+                }
                 siriSection
                 aboutSection
             }
