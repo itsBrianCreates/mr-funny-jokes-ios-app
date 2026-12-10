@@ -7,6 +7,11 @@
  *   node add-jokes.js                 # Add jokes (with duplicate check)
  *   node add-jokes.js --dry-run       # Simulate without making changes
  *   node add-jokes.js --force         # Skip duplicate check (not recommended)
+ *   node add-jokes.js --file pipeline/batches/batch-01.json
+ *                                     # Add a reviewed batch instead of the list below.
+ *                                     # Only its "approved" jokes are added; each is then
+ *                                     # marked "imported" with its new document ID, so
+ *                                     # running it again adds nothing twice.
  *
  * Requirements:
  *   - Firebase service account key file: ./serviceAccountKey.json
@@ -15,9 +20,9 @@
 
 import { initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
-import { readFileSync, existsSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
+import { basename, dirname, join } from 'path';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -31,6 +36,7 @@ const FIREBASE_PROJECT_ID = 'mr-funny-jokes';
 const args = process.argv.slice(2);
 const DRY_RUN = args.includes('--dry-run');
 const FORCE = args.includes('--force');
+const BATCH_FILE = args.includes('--file') ? args[args.indexOf('--file') + 1] : null;
 
 // Logging utilities
 const log = {
@@ -48,7 +54,7 @@ const log = {
 // which is what the app and widget split on. A setup may stop mid-sentence
 // ("Is it hot in here," / "or is it just you?"); the app adds the "…" itself.
 // Knock-knock: setup is the first three lines, punchline is "X who?" plus the answer.
-const JOKES_TO_ADD = [
+const INLINE_JOKES = [
   {"character":"mr_funny","type":"dad_joke","tags":["christmas","wordplay"],"setup":"What happened to the man who stole an Advent calendar?","punchline":"He got 25 days!"},
   {"character":"mr_funny","type":"dad_joke","tags":["christmas"],"setup":"What goes \"Oh, oh, oh\"?","punchline":"Santa walking backwards!"},
   {"character":"mr_funny","type":"dad_joke","tags":["christmas","travel","wordplay"],"setup":"What do you call Santa when he ends up at the South Pole?","punchline":"A lost Claus!"},
@@ -264,6 +270,8 @@ async function addJokes(db, jokes) {
         dislikes: joke.dislikes || 0,
         popularity_score: joke.popularity_score || 0
       };
+      // Which reviewed batch the joke came in with (pipeline/batches/<batch>.json)
+      if (joke.batch) jokeData.batch = joke.batch;
 
       if (!DRY_RUN) {
         batch.set(newDocRef, jokeData);
@@ -271,6 +279,7 @@ async function addJokes(db, jokes) {
 
       addedJokes.push({
         id: newDocRef.id,
+        cid: joke.cid,
         text: joke.text.substring(0, 50) + (joke.text.length > 50 ? '...' : '')
       });
 
@@ -292,6 +301,18 @@ async function addJokes(db, jokes) {
  * Main execution
  */
 async function main() {
+  // A reviewed batch replaces the inline list. Only approved jokes go in.
+  let batchEntries = null;
+  let JOKES_TO_ADD = INLINE_JOKES;
+  if (BATCH_FILE) {
+    batchEntries = JSON.parse(readFileSync(BATCH_FILE, 'utf8'));
+    const batchName = basename(BATCH_FILE, '.json');
+    JOKES_TO_ADD = batchEntries
+      .filter(entry => entry.status === 'approved')
+      .map(entry => ({ cid: entry.cid, character: entry.character, type: entry.type, tags: entry.tags,
+        setup: entry.setup, punchline: entry.punchline, source: entry.source, batch: batchName }));
+  }
+
   log.divider();
   log.info('ADD JOKES TO FIRESTORE SCRIPT');
   log.info(`Mode: ${DRY_RUN ? 'DRY RUN' : FORCE ? 'FORCE (skip duplicate check)' : 'NORMAL'}`);
@@ -325,6 +346,17 @@ async function main() {
 
     // Add non-duplicate jokes
     const result = await addJokes(db, jokesToAdd);
+
+    // Record the new document IDs on the batch, so the same jokes are never added again
+    if (batchEntries && !DRY_RUN) {
+      const idByCid = new Map((result.jokes || []).map(joke => [joke.cid, joke.id]));
+      const duplicateCids = new Set(duplicates.map(joke => joke.cid));
+      for (const entry of batchEntries) {
+        if (idByCid.has(entry.cid)) { entry.status = 'imported'; entry.id = idByCid.get(entry.cid); }
+        else if (entry.status === 'approved' && duplicateCids.has(entry.cid)) entry.status = 'rejected';
+      }
+      writeFileSync(BATCH_FILE, JSON.stringify(batchEntries, null, 1) + '\n');
+    }
 
     log.divider();
     log.success('OPERATION COMPLETE!');

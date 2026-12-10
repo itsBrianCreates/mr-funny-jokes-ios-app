@@ -4,7 +4,8 @@
   },
   "functions": {
     "source": "functions",
-    "runtime": "nodejs22"
+    "runtime": "nodejs22",
+    "ignore": ["node_modules", ".git", ".npm-cache", "firebase-debug.log", "firebase-debug.*.log", "*.local", "sunday-funnies-*.html"]
   },
   "hosting": {
     "public": "hosting/public",
@@ -22,6 +23,19 @@
     ],
     "rewrites": [
       { "source": "/j/**", "function": "jokePage" },
+      { "source": "/sitemap.xml", "function": "jokePage" },
+      { "source": "/card/**", "function": "jokePage" },
+      { "source": "/hit", "function": "jokePage" },
+      { "source": "/joke-of-the-day", "function": "jokePage" },
+      { "source": "/dad-jokes", "function": "jokePage" },
+      { "source": "/knock-knock-jokes", "function": "jokePage" },
+      { "source": "/pickup-lines", "function": "jokePage" },
+      { "source": "/mr-funny", "function": "jokePage" },
+      { "source": "/mr-potty", "function": "jokePage" },
+      { "source": "/mr-bad", "function": "jokePage" },
+      { "source": "/mr-love", "function": "jokePage" },
+      { "source": "/mr-sad", "function": "jokePage" },
+      { "source": "/jokes/**", "function": "jokePage" },
       { "source": "/catalog/jokes.json", "function": "jokeCatalog" },
       { "source": "/newsletter", "function": "newsletter" },
       { "source": "/newsletter/**", "function": "newsletter" },

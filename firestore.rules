@@ -11,6 +11,9 @@ service cloud.firestore {
     // mrfunnyjokes.app/catalog/jokes.json. Closed too, so nobody can swap in
     // a catalog of their own.
     //
+    // web_stats holds the website's daily visit counts (functions/site.js). Closed,
+    // so nobody can read or inflate them.
+    //
     // Every other collection is still open to read and write, as it was before
     // this file existed: the app writes ratings and counts straight to Firestore.
     // Tightening that is a separate job.
@@ -19,7 +22,8 @@ service cloud.firestore {
                               'newsletter_subscribers',
                               'newsletter_issues',
                               'newsletter_meta',
-                              'catalog_files'
+                              'catalog_files',
+                              'web_stats'
                             ])
                          && request.time < timestamp.date(2030, 1, 1);
     }

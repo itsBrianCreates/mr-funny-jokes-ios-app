@@ -68,3 +68,25 @@ Merges each group of duplicate jokes listed in the script into one copy: keeps a
 - Uses batched operations for data integrity
 - Provides dry-run mode for testing
 - Detailed logging throughout the process
+
+## Adding Jokes in Bulk (`pipeline/`)
+
+Large batches go through a staging file and a review page before anything is written to Firestore.
+
+1. **Collect** candidates into `pipeline/batches/batch-NN.json` (a JSON array; the fields are listed at the top of `pipeline/lib.js`). Classic jokes are ones in wide circulation, seen on several pages; nothing a named comedian wrote.
+2. **Check** format and duplicates against the live catalog:
+   ```bash
+   node pipeline/check-batch.js pipeline/batches/batch-01.json
+   ```
+   Exact and reworded copies are marked `duplicate` and dropped. `similar` ones are shown beside the existing joke on the review page.
+3. **Score** each joke 1 to 5 (`score`, merged from the judges' files by `pipeline/merge-scores.js`). Jokes that clear the line can be marked `approved` and imported straight away; the rest wait for review.
+4. **Review**: build the page and open it. Every joke starts as Not reviewed with a Keep and a Skip button, and the list shows only the ones not yet reviewed. Save decisions records only the jokes that were decided.
+   ```bash
+   node pipeline/build-review.js pipeline/batches/batch-01.json
+   node pipeline/apply-review.js pipeline/batches/batch-01.json ~/Downloads/batch-01.decisions.json
+   ```
+5. **Import** the approved jokes. Each is marked `imported` with its document ID, so a second run adds nothing.
+   ```bash
+   node add-jokes.js --file pipeline/batches/batch-01.json --dry-run
+   node add-jokes.js --file pipeline/batches/batch-01.json
+   ```

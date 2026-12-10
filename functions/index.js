@@ -312,11 +312,12 @@ exports.publishJokeCatalog = onSchedule({
 exports.jokeCatalog = onRequest({ memory: "256MiB", maxInstances: 10 }, createCatalogHandler(() => loadCatalog(db)));
 
 // ============================================
-// HTTP FUNCTION: mrfunnyjokes.app website
-// Served through Firebase Hosting rewrites ("/" and "/j/**")
+// HTTP FUNCTION: mrfunnyjokes.app website (see site.js)
+// Served through the Firebase Hosting rewrites that name jokePage: home, joke pages,
+// the list pages and the sitemap. Everything but a joke's own page is built from the catalog file.
 // ============================================
-const { createHandler: createJokePageHandler } = require("./joke-page");
-exports.jokePage = onRequest({ memory: "256MiB", maxInstances: 10 }, createJokePageHandler(db));
+const { createHandler: createJokePageHandler } = require("./site");
+exports.jokePage = onRequest({ memory: "256MiB", maxInstances: 10 }, createJokePageHandler(db, () => loadCatalog(db)));
 
 // ============================================
 // The Sunday Funnies, the weekly email (see newsletter.js)
