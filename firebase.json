@@ -4,7 +4,8 @@
   },
   "functions": {
     "source": "functions",
-    "runtime": "nodejs22"
+    "runtime": "nodejs22",
+    "ignore": ["node_modules", ".git", ".npm-cache", "firebase-debug.log", "firebase-debug.*.log", "*.local", "sunday-funnies-*.html"]
   },
   "hosting": {
     "public": "hosting/public",
@@ -22,6 +23,7 @@
     ],
     "rewrites": [
       { "source": "/j/**", "function": "jokePage" },
+      { "source": "/sitemap.xml", "function": "jokePage" },
       { "source": "/catalog/jokes.json", "function": "jokeCatalog" },
       { "source": "/newsletter", "function": "newsletter" },
       { "source": "/newsletter/**", "function": "newsletter" },
