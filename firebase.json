@@ -27,6 +27,8 @@
       { "source": "/card/**", "function": "jokePage" },
       { "source": "/hit", "function": "jokePage" },
       { "source": "/joke-of-the-day", "function": "jokePage" },
+      { "source": "/top-10", "function": "jokePage" },
+      { "source": "/top-10/**", "function": "jokePage" },
       { "source": "/dad-jokes", "function": "jokePage" },
       { "source": "/knock-knock-jokes", "function": "jokePage" },
       { "source": "/pickup-lines", "function": "jokePage" },
