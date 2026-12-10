@@ -171,6 +171,7 @@ body{--quiet:color-mix(in srgb,var(--ink) 68%,transparent);--line:color-mix(in s
   min-height:100vh;min-height:100dvh;background:var(--bg);color:var(--ink);
   font-family:ui-rounded,"SF Pro Rounded",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow-x:hidden}
 [hidden],.hidden{display:none!important}
+.wait{visibility:hidden}
 a{color:inherit}
 .wrap{width:100%;max-width:1080px;margin:0 auto;padding:0 max(20px,env(safe-area-inset-right)) 0 max(20px,env(safe-area-inset-left))}
 .wrap.narrow{max-width:560px}
@@ -226,11 +227,13 @@ details[open] .hint{display:none}
 .kicker{margin-bottom:10px;font-size:15px;font-weight:700;color:var(--quiet)}
 .setup{font-size:clamp(25px,4.2vw,40px);line-height:1.12;font-weight:900;letter-spacing:-.01em;text-wrap:balance}
 .setup.long{font-size:clamp(21px,3vw,29px)}
-.pill{display:inline-block;margin-top:20px;padding:.5em .75em;border-radius:.8em;background:var(--t);color:var(--ti);
+.pill{display:inline-block;padding:.5em .75em;border-radius:.8em;background:var(--t);color:var(--ti);
   font-size:clamp(21px,3.2vw,31px);line-height:1.15;font-weight:900;transform:rotate(-2deg);transform-origin:left center;
   box-shadow:0 10px 24px rgba(0,0,0,.12)}
 .pill.long{font-size:clamp(18px,2.4vw,24px);transform:none}
-.reveal{margin-top:18px;min-height:44px;padding:0 16px;border:0;border-radius:999px;background:var(--wash);color:inherit;
+.hold{position:relative;margin-top:20px;min-height:44px}
+.chat .hold{display:flex;flex-direction:column;gap:10px;margin-top:0}
+.reveal{position:absolute;left:0;top:0;min-height:44px;padding:0 16px;border:0;border-radius:999px;background:var(--wash);color:inherit;
   font:inherit;font-size:15px;font-weight:800;cursor:pointer}
 .pop{animation:pop .42s cubic-bezier(.3,1.5,.5,1)}
 @keyframes pop{from{opacity:0;transform:scale(.5) rotate(-2deg)}}
@@ -387,10 +390,10 @@ ${links([["Home", "/"], ...NAV, ["Privacy", "/privacy"]])}
     joke.dataset.done = "1";
     var parts = joke.querySelectorAll(".js-punch");
     parts.forEach(function (el, i) {
-      setTimeout(function () { el.classList.remove("hidden"); el.classList.add("pop"); }, i * 550);
+      setTimeout(function () { el.classList.remove("wait"); el.classList.add("pop"); }, i * 550);
     });
     setTimeout(function () {
-      joke.querySelectorAll(".js-after").forEach(function (el) { el.classList.remove("hidden"); });
+      joke.querySelectorAll(".js-after").forEach(function (el) { el.classList.remove("wait"); });
     }, parts.length * 550);
     var button = joke.querySelector(".js-reveal");
     if (button) button.remove();
@@ -507,19 +510,22 @@ function bigJoke(id, joke, options = {}) {
   const heading = options.heading || "h1";
   const hasPunchline = punchlineLines.length > 0;
 
+  // The punchline and the chips keep their space while hidden, and the button sits on
+  // top of the punchline's space, so the card is the same size before and after the tap
+  const revealButton = hasPunchline ? `<button class="reveal js-reveal" type="button">Tap for the punchline</button>` : "";
   let jokeHtml;
   if (isKnockKnock) {
     const bubble = (line, hidden) => {
       const isReply = /^who['’]s there/i.test(line) || /who\?$/i.test(line);
-      return `<div class="bubble ${isReply ? "reply" : "teller-says"}${hidden ? " hidden js-punch" : ""}">${escapeHtml(line)}</div>`;
+      return `<div class="bubble ${isReply ? "reply" : "teller-says"}${hidden ? " wait js-punch" : ""}">${escapeHtml(line)}</div>`;
     };
     jokeHtml = `<div class="chat">
 ${setupLines.map((line) => bubble(line, false)).join("\n")}
-${punchlineLines.map((line) => bubble(line, true)).join("\n")}
+${hasPunchline ? `<div class="hold">\n${punchlineLines.map((line) => bubble(line, true)).join("\n")}\n${revealButton}\n</div>` : ""}
 </div>`;
   } else {
     jokeHtml = `<${heading} class="setup${setup.length > 90 ? " long" : ""}">${escapeHtml(setup)}</${heading}>
-${punchline ? `<div><div class="pill${punchline.length > 60 ? " long" : ""} hidden js-punch">${escapeHtml(punchline)}</div></div>` : ""}`;
+${punchline ? `<div class="hold"><div class="pill${punchline.length > 60 ? " long" : ""} wait js-punch">${escapeHtml(punchline)}</div>${revealButton}</div>` : ""}`;
   }
 
   // No chip for the teller: their picture and name are in the row below, as in the app
@@ -530,14 +536,13 @@ ${punchline ? `<div><div class="pill${punchline.length > 60 ? " long" : ""} hidd
   ].filter(Boolean);
   // Shown once the punchline is out, as in the app
   const after = chips.length
-    ? `<div class="after js-after${hasPunchline ? " hidden" : ""}">\n${chips.join("\n")}\n</div>`
+    ? `<div class="after js-after${hasPunchline ? " wait" : ""}">\n${chips.join("\n")}\n</div>`
     : "";
   const shareTitle = isKnockKnock ? setupLines.join(" ") : setup;
 
   return `<article class="card big tint js-joke" style="${tint(theme)}">
 ${options.label ? `<p class="kicker">${escapeHtml(options.label)}</p>` : ""}
 ${jokeHtml}
-${hasPunchline ? `<div><button class="reveal js-reveal" type="button">Tap for the punchline</button></div>` : ""}
 ${after}
 <div class="row">
 ${tellerLink(theme)}
