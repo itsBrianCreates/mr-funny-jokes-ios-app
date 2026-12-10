@@ -24,6 +24,8 @@
     "rewrites": [
       { "source": "/j/**", "function": "jokePage" },
       { "source": "/sitemap.xml", "function": "jokePage" },
+      { "source": "/card/**", "function": "jokePage" },
+      { "source": "/hit", "function": "jokePage" },
       { "source": "/joke-of-the-day", "function": "jokePage" },
       { "source": "/dad-jokes", "function": "jokePage" },
       { "source": "/knock-knock-jokes", "function": "jokePage" },

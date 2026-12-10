@@ -131,8 +131,11 @@ function splitJoke(text, type) {
  * `after` is drawn under the first screen, reached by scrolling.
  * `tall: false` is for pages that are a list, not one screen: no full-height first screen.
  * `campaign` is the App Store campaign the button reports (default `share_card`).
+ * `largeImage: true` says `image` is a 1200 x 630 card (share-card.js), shown full width in link previews.
+ *
+ * Every page counts its own view and taps on an App Store link (see "Counting visits" in site.js).
  */
-function page({ title, description, url, image, theme, body, appArgument, cta = true, after = "", tall = true, campaign }) {
+function page({ title, description, url, image, theme, body, appArgument, cta = true, after = "", tall = true, campaign, largeImage = false }) {
   const line = "color-mix(in srgb,currentColor 22%,transparent)";
   const smartBanner = `app-id=${APP_STORE_ID}${appArgument ? `, app-argument=${appArgument}` : ""}`;
   return `<!DOCTYPE html>
@@ -153,7 +156,9 @@ function page({ title, description, url, image, theme, body, appArgument, cta = 
 <meta property="og:description" content="${escapeHtml(description)}">
 <meta property="og:url" content="${escapeHtml(url)}">
 <meta property="og:image" content="${escapeHtml(image)}">
-<meta name="twitter:card" content="summary">
+${largeImage ? `<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">` : `<meta name="twitter:card" content="summary">`}
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 html{-webkit-text-size-adjust:100%}
@@ -233,6 +238,21 @@ ${cta ? `<a class="cta" href="${escapeHtml(appStoreUrl(campaign))}">Get the app<
 <p class="sub">Mr. Funny Jokes for iPhone · <a href="/privacy">Privacy</a></p>
 </main>
 ${after}
+<script>
+(function () {
+  if (!navigator.sendBeacon || navigator.webdriver) return;
+  var from = "";
+  try { from = document.referrer ? new URL(document.referrer).hostname : ""; } catch (e) {}
+  function count(what) {
+    navigator.sendBeacon("/hit?e=" + what + "&p=" + encodeURIComponent(location.pathname) + "&r=" + encodeURIComponent(from));
+  }
+  count("view");
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest && event.target.closest('a[href*="apps.apple.com"]');
+    if (link) count("app");
+  });
+})();
+</script>
 </body>
 </html>`;
 }
@@ -366,7 +386,8 @@ ${nextLink}
     title: options.title ? `${options.title}: ${title}` : title,
     description: `${hasPunchline ? "Tap for the punchline. " : ""}A joke from ${theme.name} in Mr. Funny Jokes.`,
     url,
-    image: `${SITE}/img/${theme.image}`,
+    image: `${SITE}/card/${id}.png`,
+    largeImage: true,
     theme,
     body,
     appArgument: jokeUrl,

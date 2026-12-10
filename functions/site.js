@@ -8,6 +8,8 @@
  *   /jokes/<topic>       a topic, e.g. /jokes/christmas (the app's Search tab topics)
  *   /j/<jokeId>          one joke (joke-page.js)
  *   /sitemap.xml         every page, for search engines (robots.txt points here)
+ *   /card/<jokeId>.png   the picture a joke link shows in link previews (share-card.js)
+ *   /hit                 counts a page view or a tap on "Get the app" (see "Counting visits")
  *
  * A list page shows 50 jokes, the most laughed-at first; a tap opens a joke's
  * punchline in place. More pages are ?page=2 and so on.
@@ -22,6 +24,8 @@
  * Try it on this machine (touches nothing):
  *   node functions/site.js --serve 8788          made-up jokes
  *   node functions/site.js --serve 8788 --live   the published catalog file
+ * See the visit counts (reads production):
+ *   node functions/site.js --stats 14            the last 14 days
  */
 
 const zlib = require("zlib");
@@ -30,6 +34,8 @@ const {
   page, brand, escapeHtml, appStoreUrl, typeOf, CHARACTERS, TYPES, TOPICS, SITE,
 } = require("./joke-page");
 const { easternDateString, isOutOfSeason, thanksgivingDay, hasPunchline } = require("./daily-joke");
+const { cardPng, cardIdFromPath } = require("./share-card");
+const { FieldValue } = require("firebase-admin/firestore");
 
 /** Jokes on one list page */
 const PAGE_SIZE = 50;
@@ -284,6 +290,60 @@ function dailyJokeReader(db) {
   };
 }
 
+// ---------- Counting visits ----------
+//
+// No analytics service, no cookies and nothing about the visitor is kept. Each page
+// sends one small request when it opens and one when an App Store link is tapped;
+// all that is stored is a count for the day (`web_stats/<date>`, Eastern Time):
+//   views.<kind>       page views: home, joke, daily, list, other
+//   pages.<page>       views of each list page, e.g. dad-jokes, jokes_christmas
+//   sources.<source>   where a visit came from, for views that arrived from outside the site
+//   app_clicks.<kind>  taps on "Get the app", by the kind of page they were on
+// Every name comes from a fixed list, so a made-up request can't add fields.
+
+const STATS_COLLECTION = "web_stats";
+const LIST_PATHS = new Set([...Object.values(CHARACTERS), ...TYPES, ...TOPICS].map((section) => section.path));
+
+function pageKind(path) {
+  if (path === "/") return "home";
+  if (path === DAILY_PATH) return "daily";
+  if (jokeIdFromPath(path)) return "joke";
+  if (LIST_PATHS.has(path)) return "list";
+  return "other";
+}
+
+const SOURCES = [
+  ["google", /(^|\.)google\./], ["bing", /(^|\.)bing\.com$/], ["duckduckgo", /(^|\.)duckduckgo\.com$/],
+  ["yahoo", /(^|\.)yahoo\./], ["facebook", /(^|\.)(facebook|fb)\.com$/], ["instagram", /(^|\.)instagram\.com$/],
+  ["x", /(^|\.)(twitter|x)\.com$|^t\.co$/], ["reddit", /(^|\.)reddit\.com$/], ["pinterest", /(^|\.)pinterest\./],
+  ["tiktok", /(^|\.)tiktok\.com$/], ["youtube", /(^|\.)youtube\.com$/],
+];
+const OWN_HOSTS = /^(mrfunnyjokes\.app|mr-funny-jokes\.(web\.app|firebaseapp\.com)|localhost|127\.0\.0\.1)$/;
+
+/** Null for a move from one page of the site to another. "direct" covers typed addresses and links opened from apps */
+function visitSource(referrerHost) {
+  const host = String(referrerHost || "").toLowerCase().replace(/^www\./, "");
+  if (!host) return "direct";
+  if (OWN_HOSTS.test(host)) return null;
+  const known = SOURCES.find(([, pattern]) => pattern.test(host));
+  return known ? known[0] : "other";
+}
+
+/** What one request adds to the day's document, or null for a request that isn't a count */
+function hitCounts(query, increment) {
+  const path = String(query.p || "").slice(0, 200).replace(/(.)\/+$/, "$1");
+  if (!path.startsWith("/")) return null;
+  const kind = pageKind(path);
+  if (query.e === "app") return { app_clicks: { [kind]: increment } };
+  if (query.e !== "view") return null;
+
+  const counts = { views: { [kind]: increment } };
+  if (kind === "list") counts.pages = { [path.slice(1).replace(/\//g, "_")]: increment };
+  const source = visitSource(query.r);
+  if (source) counts.sources = { [source]: increment };
+  return counts;
+}
+
 // ---------- Serving ----------
 
 /**
@@ -313,6 +373,18 @@ function createHandler(db, loadCatalog) {
 
   return async (req, res) => {
     const path = req.path.length > 1 ? req.path.replace(/\/+$/, "") : req.path;
+
+    if (path === "/hit") {
+      const counts = req.method === "POST" ? hitCounts(req.query || {}, FieldValue.increment(1)) : null;
+      if (counts) {
+        try {
+          await db.collection(STATS_COLLECTION).doc(easternDateString()).set(counts, { merge: true });
+        } catch (error) {
+          console.error("Counting a visit failed", { message: error.message });
+        }
+      }
+      return res.set("Cache-Control", "no-store").status(204).send("");
+    }
     const { site, ready } = await currentSite();
     const related = (id, joke) => ({ ...relatedJokes(id, joke, site.jokes), links: linksFor(joke, site) });
 
@@ -320,6 +392,23 @@ function createHandler(db, loadCatalog) {
       if (!ready) return send(res, 503, "no-store", "The sitemap is not ready yet");
       res.set("Content-Type", "application/xml; charset=utf-8");
       return send(res, 200, "public, max-age=3600, s-maxage=3600", sitemap(sitemapUrls(site)));
+    }
+
+    const cardId = cardIdFromPath(path);
+    if (cardId) {
+      let joke = site.byId.get(cardId);
+      if (!joke) {
+        try {
+          const snapshot = await db.collection("jokes").doc(cardId).get();
+          if (snapshot.exists) joke = snapshot.data();
+        } catch (error) {
+          console.error("Reading a joke for its card failed", { id: cardId, message: error.message });
+        }
+      }
+      if (!joke || typeof joke.text !== "string") return send(res, 404, "public, max-age=60", "No such joke");
+      res.set("Content-Type", "image/png");
+      // A day at the CDN: the picture changes only when the joke's text is edited
+      return send(res, 200, "public, max-age=86400, s-maxage=86400", cardPng(joke));
     }
 
     const id = jokeIdFromPath(path);
@@ -364,7 +453,7 @@ function createHandler(db, loadCatalog) {
 
 module.exports = {
   createHandler, buildSite, linksFor, listPage, homePage, notFoundPage, sitemapUrls,
-  topicIsInSeason, fallbackDailyJoke, PAGE_SIZE, MINIMUM_TOPIC_JOKES,
+  topicIsInSeason, fallbackDailyJoke, hitCounts, visitSource, pageKind, PAGE_SIZE, MINIMUM_TOPIC_JOKES,
 };
 
 // ---------- Command line: the site on this machine ----------
@@ -376,12 +465,40 @@ if (require.main === module) {
 
   const args = process.argv.slice(2);
   const port = parseInt(args[args.indexOf("--serve") + 1], 10);
-  if (!args.includes("--serve") || !port) {
-    console.error("Usage: node functions/site.js --serve <port> [--live]");
+  const statsDays = args.includes("--stats") ? parseInt(args[args.indexOf("--stats") + 1], 10) || 14 : 0;
+  if (!statsDays && (!args.includes("--serve") || !port)) {
+    console.error("Usage: node functions/site.js --serve <port> [--live]\n       node functions/site.js --stats [days]");
     process.exit(1);
   }
 
-  (async () => {
+  const printStats = async () => {
+    const { initializeApp, cert } = require("firebase-admin/app");
+    const { getFirestore } = require("firebase-admin/firestore");
+    const keyPath = path.join(__dirname, "..", "scripts", "serviceAccountKey.json");
+    initializeApp(fs.existsSync(keyPath) ? { credential: cert(JSON.parse(fs.readFileSync(keyPath, "utf8"))) } : { projectId: "mr-funny-jokes" });
+    const today = easternDateString();
+    const first = easternDateString(new Date(Date.now() - (statsDays - 1) * 86400000));
+    const snapshot = await getFirestore().collection(STATS_COLLECTION)
+      .where("__name__", ">=", first).where("__name__", "<=", today).get();
+    const sum = (group) => Object.values(group || {}).reduce((total, value) => total + value, 0);
+    const list = (group) => Object.entries(group || {}).sort((a, b) => b[1] - a[1]).map(([name, value]) => `${name} ${value}`).join(", ") || "none";
+    const totals = { views: {}, pages: {}, sources: {}, app_clicks: {} };
+    console.log("date        views  app taps  sources");
+    for (const doc of snapshot.docs) {
+      const day = doc.data();
+      console.log(`${doc.id}  ${String(sum(day.views)).padStart(5)}  ${String(sum(day.app_clicks)).padStart(8)}  ${list(day.sources)}`);
+      for (const group of Object.keys(totals)) {
+        for (const [name, value] of Object.entries(day[group] || {})) totals[group][name] = (totals[group][name] || 0) + value;
+      }
+    }
+    console.log(`\nLast ${statsDays} days: ${sum(totals.views)} views, ${sum(totals.app_clicks)} taps on Get the app`);
+    console.log(`Views by kind of page: ${list(totals.views)}`);
+    console.log(`List pages: ${list(totals.pages)}`);
+    console.log(`Where visits came from: ${list(totals.sources)}`);
+    console.log(`App taps by kind of page: ${list(totals.app_clicks)}`);
+  };
+
+  (statsDays ? printStats : async () => {
     let gzip;
     if (args.includes("--live")) {
       const response = await fetch(`${SITE}/catalog/jokes.json`);
@@ -392,11 +509,13 @@ if (require.main === module) {
     }
     const jokes = new Map(JSON.parse(zlib.gunzipSync(gzip).toString("utf8")).jokes.map((joke) => [joke.id, joke]));
 
-    // Stands in for Firestore: the jokes are the ones in the file, and no day has a joke picked
+    // Stands in for Firestore: the jokes are the ones in the file, no day has a joke picked,
+    // and a count that would be written is printed instead
     const db = {
       collection: (name) => ({
         doc: (id) => ({
           get: async () => ({ exists: name === "jokes" && jokes.has(id), data: () => jokes.get(id) }),
+          set: async (data) => console.log(`${name}/${id} +1`, JSON.stringify(Object.fromEntries(Object.entries(data).map(([group, names]) => [group, Object.keys(names)])))),
         }),
       }),
     };
