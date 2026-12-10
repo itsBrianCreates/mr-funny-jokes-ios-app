@@ -8,14 +8,11 @@ struct WidgetDataFetcher {
     private static let projectId = "mr-funny-jokes"
     private static let baseURL = "https://firestore.googleapis.com/v1/projects/\(projectId)/databases/(default)/documents"
 
-    /// Eastern Time timezone for consistent date calculation with Cloud Functions
-    private static let easternTime = TimeZone(identifier: "America/New_York")!
-
-    /// Fetch today's Joke of the Day from Firestore
+    /// Fetch the Joke of the Day for a day (today by default) from Firestore
     /// - Returns: SharedJokeOfTheDay if successful, nil on any error
-    static func fetchJokeOfTheDay() async -> SharedJokeOfTheDay? {
-        // Get today's date in ET timezone (matches Cloud Function schedule)
-        let dateString = todayDateString()
+    static func fetchJokeOfTheDay(for date: Date = Date()) async -> SharedJokeOfTheDay? {
+        // The day in Eastern Time, as `daily_jokes` documents are named
+        let dateString = JokeDay.string(for: date)
 
         // Step 1: Fetch the daily_jokes document to get the joke_id
         guard let jokeId = await fetchDailyJokeId(for: dateString) else {
@@ -24,18 +21,6 @@ struct WidgetDataFetcher {
 
         // Step 2: Fetch the actual joke document
         return await fetchJoke(id: jokeId)
-    }
-
-    /// Get today's date formatted as YYYY-MM-DD in Eastern Time
-    private static func todayDateString() -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = easternTime
-
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = easternTime
-
-        return formatter.string(from: Date())
     }
 
     /// Fetch the joke_id from the daily_jokes collection

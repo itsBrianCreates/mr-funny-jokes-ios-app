@@ -8,11 +8,11 @@ struct JokeOfTheDayEntry: TimelineEntry {
 
 struct JokeOfTheDayProvider: TimelineProvider {
 
-    /// Eastern Time timezone for consistent refresh scheduling with Cloud Functions
-    private static let easternTime = TimeZone(identifier: "America/New_York")!
+    /// How soon to try again when today's joke couldn't be fetched
+    private static let retryInterval: TimeInterval = 30 * 60
 
-    /// Staleness threshold: 24 hours in seconds
-    private static let stalenessThreshold: TimeInterval = 86400
+    /// How many days after today get their own timeline entry
+    private static let daysAhead = 2
 
     func placeholder(in context: Context) -> JokeOfTheDayEntry {
         JokeOfTheDayEntry(date: Date(), joke: .placeholder)
@@ -26,65 +26,55 @@ struct JokeOfTheDayProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<JokeOfTheDayEntry>) -> Void) {
         Task {
-            let joke = await resolveJokeForDisplay()
-            let entry = JokeOfTheDayEntry(date: Date(), joke: joke)
+            let now = Date()
+            let midnight = JokeDay.nextMidnight(after: now)
 
-            // Schedule next refresh at midnight ET
-            let nextRefresh = nextMidnightET()
-            let timeline = Timeline(entries: [entry], policy: .after(nextRefresh))
-            completion(timeline)
+            guard let today = await todaysJoke() else {
+                // Today's joke couldn't be read. Show a stand-in and try again soon,
+                // not at midnight, or the widget is wrong for the rest of the day.
+                let standIn = SharedStorageService.shared.getRandomFallbackJoke() ?? .placeholder
+                let retry = min(now.addingTimeInterval(Self.retryInterval), midnight)
+                completion(Timeline(
+                    entries: [JokeOfTheDayEntry(date: now, joke: standIn)],
+                    policy: .after(retry)
+                ))
+                return
+            }
+
+            // The next days' jokes are already picked (`pickDailyJoke` keeps a week
+            // filled), so each gets an entry that starts at its midnight. The widget
+            // then changes on time even when iOS runs the midnight reload late.
+            var entries = [JokeOfTheDayEntry(date: now, joke: today)]
+            var day = midnight
+            for _ in 0..<Self.daysAhead {
+                guard let joke = await WidgetDataFetcher.fetchJokeOfTheDay(for: day) else { break }
+                entries.append(JokeOfTheDayEntry(date: day, joke: joke))
+                day = JokeDay.nextMidnight(after: day)
+            }
+
+            // Still reload at midnight: it saves the new day's joke for the app,
+            // picks up a joke changed by hand, and adds the days after.
+            completion(Timeline(entries: entries, policy: .after(midnight)))
         }
     }
 
     // MARK: - Private Helpers
 
-    /// Resolve the joke to display using a cascade of sources:
-    /// 1. Fresh data from main app (< 24 hours old)
-    /// 2. Direct fetch from Firestore REST API
-    /// 3. Random fallback joke from cache (graceful degradation per WIDGET-03)
-    /// 4. Placeholder (fresh install, no cache)
-    private func resolveJokeForDisplay() async -> SharedJokeOfTheDay {
+    /// Today's joke: the saved one if it was saved today (Eastern Time), otherwise
+    /// fetched and saved. Nil when it is out of date and the fetch fails.
+    ///
+    /// "Saved today" is by calendar day, not by age. A joke saved yesterday afternoon
+    /// is under 24 hours old at midnight, and treating that as fresh kept yesterday's
+    /// joke on the widget for the whole next day.
+    private func todaysJoke() async -> SharedJokeOfTheDay? {
         let sharedStorage = SharedStorageService.shared
 
-        // Step 1: Check for fresh data from main app
-        if let savedJoke = sharedStorage.loadJokeOfTheDay() {
-            if !isStale(savedJoke.lastUpdated) {
-                // Data is fresh (< 24 hours old), use it
-                return savedJoke
-            }
+        if let saved = sharedStorage.loadJokeOfTheDay(), JokeDay.isToday(saved.lastUpdated) {
+            return saved
         }
 
-        // Step 2: Data is stale or missing - try direct fetch from Firestore
-        if let fetchedJoke = await WidgetDataFetcher.fetchJokeOfTheDay() {
-            // Save to shared storage for future use
-            sharedStorage.saveJokeOfTheDay(fetchedJoke)
-            return fetchedJoke
-        }
-
-        // Step 3: Network failed - use cached fallback (graceful degradation per WIDGET-03)
-        if let fallbackJoke = sharedStorage.getRandomFallbackJoke() {
-            return fallbackJoke
-        }
-
-        // Step 4: No cache (fresh install) - return placeholder
-        return .placeholder
-    }
-
-    /// Check if the given date is stale (older than 24 hours)
-    private func isStale(_ date: Date) -> Bool {
-        return Date().timeIntervalSince(date) > Self.stalenessThreshold
-    }
-
-    /// Calculate the next midnight in Eastern Time
-    /// This ensures widgets refresh at midnight ET regardless of device timezone
-    private func nextMidnightET() -> Date {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = Self.easternTime
-
-        // Get tomorrow's date in ET
-        let tomorrow = calendar.date(byAdding: .day, value: 1, to: Date())!
-
-        // Get start of day (midnight) for tomorrow in ET
-        return calendar.startOfDay(for: tomorrow)
+        guard let fetched = await WidgetDataFetcher.fetchJokeOfTheDay() else { return nil }
+        sharedStorage.saveJokeOfTheDay(fetched)
+        return fetched
     }
 }
