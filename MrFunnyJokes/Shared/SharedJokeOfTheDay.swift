@@ -53,3 +53,34 @@ struct SharedJokeOfTheDay: Codable {
         lastUpdated: Date()
     )
 }
+
+/// The joke of the day's calendar: days are Eastern Time, the same as the
+/// `daily_jokes` documents, whatever time zone the phone is in.
+enum JokeDay {
+    static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        return calendar
+    }()
+
+    /// Whether `date` falls on today's joke day
+    static func isToday(_ date: Date, now: Date = Date()) -> Bool {
+        calendar.isDate(date, inSameDayAs: now)
+    }
+
+    /// The first moment of the joke day after the one `date` is in
+    static func nextMidnight(after date: Date) -> Date {
+        let nextDay = calendar.date(byAdding: .day, value: 1, to: date)!
+        return calendar.startOfDay(for: nextDay)
+    }
+
+    /// The day as `yyyy-MM-dd`, a `daily_jokes` document ID
+    static func string(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+}

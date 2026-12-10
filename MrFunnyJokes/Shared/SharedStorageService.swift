@@ -49,15 +49,11 @@ final class SharedStorageService {
         }
     }
 
-    /// Check if the stored joke needs to be updated (new day)
+    /// Check if the stored joke needs to be updated (a new day in Eastern Time,
+    /// which is when the joke of the day changes)
     func needsUpdate() -> Bool {
         guard let joke = loadJokeOfTheDay() else { return true }
-
-        let calendar = Calendar.current
-        let storedDay = calendar.ordinality(of: .day, in: .year, for: joke.lastUpdated) ?? 0
-        let currentDay = calendar.ordinality(of: .day, in: .year, for: Date()) ?? 1
-
-        return storedDay != currentDay
+        return !JokeDay.isToday(joke.lastUpdated)
     }
 
     // MARK: - Siri Joke Cache
