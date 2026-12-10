@@ -21,7 +21,11 @@
  * today is listed from tomorrow. A joke's own page is read from Firestore, so it
  * works right away. Without the catalog file the lists and the sitemap answer 503.
  *
- * A new page needs its address in firebase.json's hosting rewrites.
+ * Any address that isn't a file in hosting/public comes here (the last rewrite in firebase.json),
+ * so an unknown one gets this site's own "not found" page with a real 404.
+ *
+ * For search engines every page has its own title and description, a canonical address,
+ * and schema.org data (breadcrumbs; the jokes on a list; the site and the app on Home).
  *
  * Try it on this machine (touches nothing):
  *   node functions/site.js --serve 8788          made-up jokes
@@ -33,7 +37,8 @@
 const zlib = require("zlib");
 const {
   jokePage, jokeIdFromPath, relatedJokes, catalogReader, sitemap,
-  page, escapeHtml, appStoreUrl, typeOf, jokeCard, bigJoke, compact, icon, tint, CHARACTERS, TYPES, TOPICS, SITE,
+  page, escapeHtml, appStoreUrl, typeOf, jokeCard, bigJoke, compact, icon, tint, breadcrumbs, jokeList, splitJoke, teaser,
+  CHARACTERS, TYPES, TOPICS, SITE,
 } = require("./joke-page");
 const { easternDateString, isOutOfSeason, thanksgivingDay, hasPunchline } = require("./daily-joke");
 const { cardPng, cardIdFromPath } = require("./share-card");
@@ -46,6 +51,7 @@ const MINIMUM_TOPIC_JOKES = 15;
 /** The App Store campaign for the site's own pages; a shared joke's page keeps `share_card` */
 const CAMPAIGN = "website";
 const DAILY_PATH = "/joke-of-the-day";
+const HOLIDAYS = new Set(["thanksgiving", "christmas", "halloween"]);
 
 // ---------- What the site has, worked out from the catalog ----------
 
@@ -79,14 +85,14 @@ function buildSite(jokes, today) {
   for (const [id, character] of Object.entries(CHARACTERS)) {
     sections.push({
       kind: "character", id, path: character.path, name: character.name, theme: character,
-      heading: character.name, title: `${character.name}'s Jokes`, lead: character.bio,
+      heading: character.name, title: `${character.name}'s ${character.kind}`, noun: character.kind.toLowerCase(), lead: character.bio,
       jokes: ordered.filter((joke) => joke.character === id),
     });
   }
   for (const type of TYPES) {
     sections.push({
       kind: "type", id: type.id, path: type.path, name: type.name, theme: funny,
-      heading: type.name, title: type.name,
+      heading: type.name, title: type.name, noun: type.name.toLowerCase(), blurb: type.blurb,
       jokes: ordered.filter((joke) => typeOf(joke) === type.id),
     });
   }
@@ -94,8 +100,10 @@ function buildSite(jokes, today) {
     const inTopic = ordered.filter((joke) => (joke.tags || []).some((tag) => topic.tags.includes(tag)));
     if (inTopic.length < MINIMUM_TOPIC_JOKES) continue;
     sections.push({
-      kind: "topic", id: topic.id, path: topic.path, name: `${topic.name} Jokes`, short: topic.name, emoji: topic.emoji,
-      theme: funny, heading: `${topic.name} Jokes`, title: `${topic.name} Jokes`,
+      kind: "topic", id: topic.id, path: topic.path, name: topic.jokes || `${topic.name} Jokes`, short: topic.name, emoji: topic.emoji,
+      theme: funny, heading: topic.jokes || `${topic.name} Jokes`, title: topic.jokes || `${topic.name} Jokes`,
+      // Mid-sentence: "animal jokes", but "Christmas jokes"
+      noun: HOLIDAYS.has(topic.id) ? `${topic.name} jokes` : (topic.jokes || `${topic.name} Jokes`).toLowerCase(), blurb: topic.blurb,
       inSeason: topicIsInSeason(topic.id, today), appArgument: `mrfunnyjokes://topic/${topic.id}`,
       jokes: inTopic,
     });
@@ -147,7 +155,7 @@ function browse(site, except) {
   const people = site.characters.length
     ? `<div class="people">
 ${site.characters.map((section) => `<a class="person" href="${section.path}" style="${tint(section.theme)}">
-<img src="/img/${section.theme.image}" alt="" loading="lazy" width="84" height="84">
+<img src="/img/small/${section.theme.image}" alt="" loading="lazy" width="84" height="84">
 ${escapeHtml(section.name)}
 <small>${escapeHtml(section.lead)}</small>
 </a>`).join("\n")}
@@ -229,22 +237,36 @@ function listPage(section, site, pageNumber) {
   const address = (number) => (number === 1 ? section.path : `${section.path}?page=${number}`);
   const total = `${section.jokes.length} ${section.jokes.length === 1 ? "joke" : "jokes"}`;
   const about = `${total}, the most laughed-at first. Tap one for the punchline.${pages > 1 ? ` Page ${pageNumber} of ${pages}.` : ""}`;
+  // What a search result shows: how many there are, and one of them, so every list and
+  // every page of a list reads differently
+  const sample = jokes.map((joke) => {
+    const { punchlineLines } = splitJoke(joke.text, joke.type);
+    return `${teaser(joke.text, joke.type)} ${punchlineLines.join(" ")}`.trim();
+  }).find((text) => text.length <= 110);
+  const unit = /lines$/.test(section.noun) ? "Lines" : "Jokes";
+  const description = pageNumber === 1
+    ? `${sample ? `${sample} That and ${compact(section.jokes.length - 1)} more` : total.replace(/ jokes?$/, "")} ${section.noun} from ${section.kind === "character" ? section.name : "Mr. Funny and friends"}, the most laughed-at first.`
+    : `Page ${pageNumber} of ${pages} of ${section.noun} from ${section.kind === "character" ? section.name : "Mr. Funny and friends"}.${sample ? ` ${sample}` : ""}`;
 
   const heading = section.kind === "character"
     ? `<div class="who tint" style="${tint(section.theme)}">
-<img src="/img/${section.theme.image}" alt="" width="112" height="112">
+<img src="/img/small/${section.theme.image}" alt="" width="112" height="112">
 <div><h1>${escapeHtml(section.heading)}</h1>
 <p class="lead">${escapeHtml(section.lead)}</p></div>
 </div>
-<p class="lead">${about}</p>`
+<p class="lead">${about.replace(/ jokes?,/, ` ${escapeHtml(section.noun)},`)}</p>`
     : `<div class="intro"><h1>${escapeHtml(section.heading)}</h1>
-<p class="lead">${about}</p></div>`;
+<p class="lead">${section.blurb && pageNumber === 1 ? `${escapeHtml(section.blurb)} ` : ""}${about}</p></div>`;
   const pager = pages > 1
     ? `<nav class="pager" aria-label="Pages">
 ${pageNumber > 1 ? `<a class="btn plain" href="${address(pageNumber - 1)}" rel="prev">← Back</a>` : "<span></span>"}
+<span class="nums">
+${Array.from({ length: pages }, (_, index) => `<a href="${address(index + 1)}"${index + 1 === pageNumber ? ' aria-current="page"' : ""} aria-label="Page ${index + 1}">${index + 1}</a>`).join("\n")}
+</span>
 ${pageNumber < pages ? `<a class="btn plain" href="${address(pageNumber + 1)}" rel="next">More jokes →</a>` : "<span></span>"}
 </nav>`
     : "";
+  // Every page of a list is one tap from every other, so no joke is many pages deep for a reader or a search engine.
   // On a character's page every joke has the same teller, so the row shows the joke type, as in the app
   const left = (joke) => {
     if (section.kind !== "character") return undefined;
@@ -260,10 +282,11 @@ ${pager}
 ${browse(site, section)}`;
 
   return page({
-    title: `${section.title}${pageNumber > 1 ? `, page ${pageNumber}` : ""} | Mr. Funny Jokes`,
-    description: `${total} from ${section.kind === "character" ? section.name : "Mr. Funny and friends"}. Tap a joke for the punchline.`,
+    title: `${section.title}${pageNumber > 1 ? `, Page ${pageNumber}` : (section.kind === "character" ? ` (${compact(section.jokes.length)})` : `: ${compact(section.jokes.length)} ${unit}, Funniest First`)} | Mr. Funny Jokes`,
+    description,
     url: `${SITE}${address(pageNumber)}`,
     image: `${SITE}/img/${section.kind === "character" ? section.theme.image : "app-icon.png"}`,
+    jsonLd: [breadcrumbs([section.title, section.path]), jokeList(jokes.map((joke) => joke.id))],
     body,
     appArgument: section.appArgument,
     campaign: CAMPAIGN,
@@ -279,7 +302,7 @@ function topTenPage(site, top, side) {
   const entries = top[side];
   const tab = (name, path, face, current) =>
     `<a href="${path}"${current ? ' aria-current="page"' : ""}>${icon(face)}${name}</a>`;
-  const body = `<div class="intro"><h1>Top 10 jokes</h1>
+  const body = `<div class="intro"><h1>${isFunny ? "Top 10 funniest jokes" : "Top 10 jokes rated Not funny"}</h1>
 <p class="lead">The ten jokes readers rated ${isFunny ? "Funny" : "Not funny"} most.${top.ratings > 0 ? ` ${count(top.ratings, "rating", "ratings")} so far.` : ""}</p>
 <nav class="seg" aria-label="Which Top 10">
 ${tab("Funny", TOP_PATH, "funny", isFunny)}
@@ -292,8 +315,12 @@ ${entries.map((entry, index) => rankedCard(entry, index, side)).join("\n")}
     : `<p class="lead">No ratings yet.</p>`}
 ${browse(site)}`;
   return page({
-    title: `${isFunny ? "Top 10 Funniest Jokes" : "Top 10 Not Funny Jokes"} | Mr. Funny Jokes`,
-    description: `The ten jokes readers rated ${isFunny ? "Funny" : "Not funny"} most in Mr. Funny Jokes. Tap a joke for the punchline.`,
+    title: `${isFunny ? "Top 10 Funniest Jokes, Voted by Readers" : "Top 10 Worst Jokes, Voted Not Funny by Readers"} | Mr. Funny Jokes`,
+    description: `The ten jokes readers rated ${isFunny ? "Funny" : "Not funny"} most${top.ratings > 0 ? `, from ${count(top.ratings, "rating", "ratings")}` : ""} in Mr. Funny Jokes. The list is refreshed every hour. Tap a joke for the punchline.`,
+    jsonLd: [
+      breadcrumbs(isFunny ? ["Top 10 Funniest Jokes", TOP_PATH] : ["Top 10 Not Funny Jokes", NOT_FUNNY_PATH]),
+      jokeList(entries.map((entry) => entry.joke.id)),
+    ],
     url: `${SITE}${isFunny ? TOP_PATH : NOT_FUNNY_PATH}`,
     image: `${SITE}/img/app-icon.png`,
     body,
@@ -323,9 +350,23 @@ ${top.funny.slice(0, 3).map((entry, index) => rankedCard(entry, index, "funny"))
 ${featured ? `<a class="season" href="${featured.path}"><b aria-hidden="true">${featured.emoji}</b>
 <span>${escapeHtml(featured.name)}<small>${count(featured.jokes.length, "joke", "jokes")}, in season now</small></span><i aria-hidden="true">→</i></a>` : ""}
 ${browse(site)}`;
+  // "1,200+": the catalog's size, rounded down to a hundred
+  const many = site.jokes.length >= 100 ? `${(Math.floor(site.jokes.length / 100) * 100).toLocaleString("en-US")}+ ` : "";
+  const about = `${many ? `Over ${many.replace("+ ", "")} dad` : "Dad"} jokes, puns, knock-knock jokes and pickup lines, a new Joke of the Day and the Top 10 funniest, from Mr. Funny and friends.`;
   return page({
-    title: "Mr. Funny Jokes: dad jokes, knock-knocks and pickup lines",
-    description: "Dad jokes, puns, pickup lines and a new Joke of the Day, from Mr. Funny and friends.",
+    title: `Mr. Funny Jokes: ${many}Dad Jokes, Knock-Knocks & Pickup Lines`,
+    description: about,
+    jsonLd: [
+      // The name a search result shows for the site
+      { "@context": "https://schema.org", "@type": "WebSite", name: "Mr. Funny Jokes", alternateName: "Mr. Funny", url: `${SITE}/` },
+      { "@context": "https://schema.org", "@type": "Organization", name: "Mr. Funny Jokes", url: `${SITE}/`, logo: `${SITE}/img/app-icon.png` },
+      {
+        "@context": "https://schema.org", "@type": "MobileApplication", name: "Mr. Funny Jokes",
+        operatingSystem: "iOS", applicationCategory: "EntertainmentApplication", description: about,
+        image: `${SITE}/img/app-icon.png`, installUrl: appStoreUrl(CAMPAIGN), url: `${SITE}/`,
+        offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+      },
+    ],
     url: `${SITE}/`,
     image: `${SITE}/img/app-icon.png`,
     body,
@@ -340,6 +381,7 @@ ${browse(site)}`;
   return page({
     title: "Page not found | Mr. Funny Jokes",
     description: "That page isn't here.",
+    noindex: true,
     url: `${SITE}/`,
     image: `${SITE}/img/app-icon.png`,
     body,
@@ -367,6 +409,12 @@ function fallbackDailyJoke(site) {
   let hash = 0;
   for (const letter of site.today) hash = (hash * 31 + letter.charCodeAt(0)) >>> 0;
   return pool[hash % pool.length];
+}
+
+/** "2026-12-10" as "December 10, 2026" */
+function longDate(dateString) {
+  const [year, month, day] = dateString.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" });
 }
 
 /** Reads `daily_jokes/<today>` once a day per function instance */
@@ -418,6 +466,7 @@ const SOURCES = [
   ["x", /(^|\.)(twitter|x)\.com$|^t\.co$/], ["reddit", /(^|\.)reddit\.com$/], ["pinterest", /(^|\.)pinterest\./],
   ["tiktok", /(^|\.)tiktok\.com$/], ["youtube", /(^|\.)youtube\.com$/],
 ];
+const FIREBASE_HOSTS = /^mr-funny-jokes\.(web\.app|firebaseapp\.com)$/;
 const OWN_HOSTS = /^(mrfunnyjokes\.app|mr-funny-jokes\.(web\.app|firebaseapp\.com)|localhost|127\.0\.0\.1)$/;
 
 /** Null for a move from one page of the site to another. "direct" covers typed addresses and links opened from apps */
@@ -487,6 +536,12 @@ function createHandler(db, loadCatalog) {
       }
       return res.set("Cache-Control", "no-store").status(204).send("");
     }
+    // The site also answers at Firebase's own addresses (mr-funny-jokes.web.app); send those to
+    // the real one, so search engines and links know one address per page
+    const host = String((req.headers && (req.headers["x-forwarded-host"] || req.headers.host)) || "").split(",")[0].trim().toLowerCase();
+    if (FIREBASE_HOSTS.test(host)) {
+      return res.set("Cache-Control", "public, max-age=3600").redirect(301, `${SITE}${req.originalUrl || req.url || path}`);
+    }
     const { site, ready } = await currentSite();
     const related = (id, joke) => ({ ...relatedJokes(id, joke, site.jokes), links: linksFor(joke, site) });
     const home = async () => homePage(site, await dailyJoke(site), topTen(site, await rankings()));
@@ -541,7 +596,8 @@ function createHandler(db, loadCatalog) {
       const joke = await dailyJoke(site);
       if (!joke) return send(res, 503, "no-store", "The joke of the day is not ready yet");
       return send(res, 200, TEN_MINUTES, jokePage(joke.id, joke, related(joke.id, joke), {
-        label: "Joke of the Day", title: "Joke of the Day", url: `${SITE}${DAILY_PATH}`, campaign: CAMPAIGN,
+        label: "Joke of the Day", title: "Joke of the Day", url: `${SITE}${DAILY_PATH}`, path: DAILY_PATH, campaign: CAMPAIGN,
+        description: `The joke of the day for ${longDate(site.today)}: ${teaser(joke.text, joke.type)} Tap for the punchline. A new joke every day from Mr. Funny and friends.`,
       }));
     }
 
