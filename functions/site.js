@@ -542,6 +542,11 @@ function createHandler(db, loadCatalog) {
     if (FIREBASE_HOSTS.test(host)) {
       return res.set("Cache-Control", "public, max-age=3600").redirect(301, `${SITE}${req.originalUrl || req.url || path}`);
     }
+    // "/dad-jokes/" is "/dad-jokes": one address per page (Hosting's trailingSlash setting doesn't cover a function's pages)
+    if (req.path !== path && req.method === "GET") {
+      const query = String(req.originalUrl || req.url || "").split("?")[1];
+      return res.set("Cache-Control", "public, max-age=3600").redirect(301, `${SITE}${path}${query ? `?${query}` : ""}`);
+    }
     const { site, ready } = await currentSite();
     const related = (id, joke) => ({ ...relatedJokes(id, joke, site.jokes), links: linksFor(joke, site) });
     const home = async () => homePage(site, await dailyJoke(site), topTen(site, await rankings()));
