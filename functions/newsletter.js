@@ -40,7 +40,7 @@ const crypto = require("crypto");
 const {
   easternDateString, addDays, daysBetween, hasPunchline, isOutOfSeason, thanksgivingDay,
 } = require("./daily-joke");
-const { splitJoke, page, brand, escapeHtml, appStoreUrl, CHARACTERS, SITE } = require("./joke-page");
+const { splitJoke, page, escapeHtml, appStoreUrl, CHARACTERS, SITE } = require("./joke-page");
 
 const NAME = "The Sunday Funnies";
 const SUBSCRIBERS_COLLECTION = "newsletter_subscribers";
@@ -711,15 +711,15 @@ function webPage({ title, body, cta = true }) {
     description: "A few jokes from Mr. Funny and friends, in your inbox every Sunday. Free.",
     url: `${SITE}/newsletter`,
     image: `${SITE}/img/app-icon.png`,
-    theme: CHARACTERS.mr_funny,
     body,
     cta,
+    narrow: true,
   });
 }
 
 const FORM_STYLE = `<style>
-.field{margin-top:22px;width:100%;font:inherit;font-size:18px;font-weight:700;padding:16px 18px;border-radius:16px;border:0;background:#fff;color:#2A1F00}
-.go{margin-top:12px;width:100%;border:0;cursor:pointer;font:inherit;font-size:18px;font-weight:800;padding:17px 20px;border-radius:999px;background:#000;color:#fff}
+.field{margin-top:22px;width:100%;font:inherit;font-size:18px;font-weight:700;padding:16px 18px;border-radius:16px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.go{margin-top:12px;width:100%;border:0;cursor:pointer;font:inherit;font-size:18px;font-weight:800;padding:17px 20px;border-radius:999px;background:var(--btn);color:var(--btn-ink)}
 .trap{position:absolute;left:-9999px}
 .note{margin-top:12px;font-size:13px;font-weight:600;opacity:.8}
 </style>`;
@@ -728,10 +728,9 @@ function signUpPage(message = "") {
   return webPage({
     title: NAME,
     cta: false,
-    body: `<div class="content">
-${brand()}
+    body: `<div class="intro">
 ${FORM_STYLE}
-<h1 style="margin-top:34px">${escapeHtml(NAME)}</h1>
+<h1>${escapeHtml(NAME)}</h1>
 <p class="label" style="margin-top:16px;font-weight:700">A few jokes from Mr. Funny, Mr. Potty, Mr. Love, Mr. Sad and Mr. Bad, in your inbox every Sunday. Free.</p>
 ${message ? `<p class="label" style="margin-top:16px">${escapeHtml(message)}</p>` : ""}
 <form method="post" action="/newsletter/subscribe">
@@ -741,22 +740,19 @@ ${message ? `<p class="label" style="margin-top:16px">${escapeHtml(message)}</p>
 <button class="go" type="submit">Send me jokes</button>
 </form>
 <p class="note">One email a week. Unsubscribe with one tap.</p>
-</div>
-<div class="spacer"></div>`,
+</div>`,
   });
 }
 
 function messagePage(title, heading, message, extra = "") {
   return webPage({
     title,
-    body: `<div class="content">
-${brand()}
+    body: `<div class="intro">
 ${FORM_STYLE}
-<h1 style="margin-top:34px">${escapeHtml(heading)}</h1>
+<h1>${escapeHtml(heading)}</h1>
 <p class="label" style="margin-top:16px;font-weight:700">${escapeHtml(message)}</p>
 ${extra}
-</div>
-<div class="spacer"></div>`,
+</div>`,
   });
 }
 

@@ -1,18 +1,20 @@
 /**
  * The mrfunnyjokes.app website: every page but the newsletter's.
  *
- *   /                    home: today's joke, the characters, joke types, topics
+ *   /                    home: today's joke, the top of the Top 10, the characters, joke types, topics
  *   /joke-of-the-day     today's joke, the same one the app and the widget show
+ *   /top-10              the ten jokes rated Funny most, as in the app; /top-10/not-funny is the other list
  *   /dad-jokes, /knock-knock-jokes, /pickup-lines      a joke type
  *   /mr-funny, /mr-potty, /mr-bad, /mr-love, /mr-sad   a character
  *   /jokes/<topic>       a topic, e.g. /jokes/christmas (the app's Search tab topics)
  *   /j/<jokeId>          one joke (joke-page.js)
  *   /sitemap.xml         every page, for search engines (robots.txt points here)
  *   /card/<jokeId>.png   the picture a joke link shows in link previews (share-card.js)
- *   /hit                 counts a page view or a tap on "Get the app" (see "Counting visits")
+ *   /hit                 counts a page view, a tap on "Get the app" or a share (see "Counting visits")
  *
- * A list page shows 50 jokes, the most laughed-at first; a tap opens a joke's
- * punchline in place. More pages are ?page=2 and so on.
+ * A list page shows 50 jokes as cards, the most laughed-at first; a tap opens a joke's
+ * punchline in place. More pages are ?page=2 and so on. Every card shows the joke's
+ * Funny and Not funny counts; voting itself is in the app.
  *
  * Everything but the joke page itself is built from the catalog file (catalog.js),
  * rebuilt daily, so these pages cost no Firestore read per joke and a joke added
@@ -30,8 +32,8 @@
 
 const zlib = require("zlib");
 const {
-  jokePage, splitJoke, jokeIdFromPath, relatedJokes, teaser, catalogReader, sitemap,
-  page, brand, escapeHtml, appStoreUrl, typeOf, CHARACTERS, TYPES, TOPICS, SITE,
+  jokePage, jokeIdFromPath, relatedJokes, catalogReader, sitemap,
+  page, escapeHtml, appStoreUrl, typeOf, jokeCard, bigJoke, compact, icon, tint, CHARACTERS, TYPES, TOPICS, SITE,
 } = require("./joke-page");
 const { easternDateString, isOutOfSeason, thanksgivingDay, hasPunchline } = require("./daily-joke");
 const { cardPng, cardIdFromPath } = require("./share-card");
@@ -127,45 +129,96 @@ function linksFor(joke, site) {
 
 // ---------- Pieces of a page ----------
 
-function topBar() {
-  return `<div class="top">
-${brand()}
-<a class="get" href="${escapeHtml(appStoreUrl(CAMPAIGN))}">Get the app</a>
-</div>`;
-}
+const count = (number, one, many) => `${compact(number)} ${number === 1 ? one : many}`;
 
-/** One joke in a list: the setup, and a tap opens the punchline under it */
-function jokeRow(joke, { href = `/j/${joke.id}`, linkText = "Open this joke →" } = {}) {
-  const { punchlineLines } = splitJoke(joke.text, joke.type);
-  const setup = escapeHtml(teaser(joke.text, joke.type));
-  if (punchlineLines.length === 0) return `<li><a href="${escapeHtml(href)}">${setup}</a></li>`;
-  return `<li><details>
-<summary>${setup}</summary>
-<p><span class="punch">${escapeHtml(punchlineLines.join("\n"))}</span></p>
-<a class="open" href="${escapeHtml(href)}">${escapeHtml(linkText)}</a>
-</details></li>`;
-}
-
-function chip(section) {
-  const label = section.kind === "topic" ? `<span aria-hidden="true">${section.emoji}</span> ${escapeHtml(section.short)}` : escapeHtml(section.name);
-  return `<a class="chip" href="${section.path}">${label}</a>`;
+/** A list page as a tile: a topic's emoji, its name, how many jokes */
+function tile(section) {
+  return `<a class="tile" href="${section.path}">
+${section.kind === "topic" ? `<b aria-hidden="true">${section.emoji}</b>` : ""}
+${escapeHtml(section.kind === "topic" ? section.short : section.name)}
+<small>${count(section.jokes.length, "joke", "jokes")}</small>
+</a>`;
 }
 
 /** Links to every list page. `except` is the page it is shown on */
 function browse(site, except) {
   const others = (sections) => sections.filter((section) => section !== except);
-  const block = (heading, html) => (html ? `<h2 class="h">${heading}</h2>\n${html}` : "");
+  const block = (heading, html) => (html ? `<div class="head"><h2>${heading}</h2></div>\n${html}` : "");
   const people = site.characters.length
     ? `<div class="people">
-${site.characters.map((section) => `<a href="${section.path}"><img src="/img/${section.theme.image}" alt="" loading="lazy" width="72" height="72">${escapeHtml(section.name)}</a>`).join("\n")}
+${site.characters.map((section) => `<a class="person" href="${section.path}" style="${tint(section.theme)}">
+<img src="/img/${section.theme.image}" alt="" loading="lazy" width="84" height="84">
+${escapeHtml(section.name)}
+<small>${escapeHtml(section.lead)}</small>
+</a>`).join("\n")}
 </div>`
     : "";
-  const chips = (sections) => (sections.length ? `<div class="chips">\n${sections.map(chip).join("\n")}\n</div>` : "");
+  const tiles = (sections) => (sections.length ? `<div class="tiles">\n${sections.map(tile).join("\n")}\n</div>` : "");
   return [
     block("Characters", people),
-    block("Joke types", chips(others(site.types))),
-    block("Topics", chips(others(site.topics))),
+    block("Joke types", tiles(others(site.types))),
+    block("Topics", tiles(others(site.topics))),
   ].filter(Boolean).join("\n");
+}
+
+// ---------- The Top 10 ----------
+
+const TOP_PATH = "/top-10";
+const NOT_FUNNY_PATH = "/top-10/not-funny";
+
+/**
+ * The ten jokes rated Funny most and the ten rated Not funny most, the same lists
+ * as the app's Top 10 (`weekly_rankings/all_time`, rebuilt hourly by `aggregateRankings`).
+ * Without that document the lists come from the catalog's own counts.
+ * A ranked joke that isn't in the catalog yet is left out.
+ *
+ * @param {object|null} rankings the `weekly_rankings/all_time` document
+ * @returns {{funny: {joke: object, count: number}[], notFunny: {joke: object, count: number}[], ratings: number}}
+ */
+function topTen(site, rankings) {
+  const ranked = (entries) => (Array.isArray(entries) ? entries : [])
+    .map((entry) => ({ joke: site.byId.get(entry.joke_id), count: Number(entry.count) || 0 }))
+    .filter((entry) => entry.joke)
+    .slice(0, 10);
+  if (rankings && ranked(rankings.hilarious).length > 0) {
+    return {
+      funny: ranked(rankings.hilarious),
+      notFunny: ranked(rankings.horrible),
+      ratings: (Number(rankings.total_hilarious_ratings) || 0) + (Number(rankings.total_horrible_ratings) || 0),
+    };
+  }
+  const most = (field) => site.jokes
+    .filter((joke) => joke[field] > 0)
+    .sort((a, b) => (b[field] - a[field]) || (a.id < b.id ? -1 : 1))
+    .slice(0, 10)
+    .map((joke) => ({ joke, count: joke[field] }));
+  return {
+    funny: most("likes"),
+    notFunny: most("dislikes"),
+    ratings: site.jokes.reduce((total, joke) => total + (joke.likes || 0) + (joke.dislikes || 0), 0),
+  };
+}
+
+/** A Top 10 joke's card: its place, and the ranking's own count on the face it is ranked by */
+function rankedCard(entry, index, side) {
+  return jokeCard(entry.joke, { rank: index + 1, counts: { [side]: entry.count } });
+}
+
+/** Reads `weekly_rankings/all_time` every 10 minutes per function instance; a failed read keeps the last one */
+function rankingsReader(db) {
+  let held = null;
+  let checkedAt = 0;
+  return async () => {
+    if (Date.now() - checkedAt < 600000) return held;
+    try {
+      const snapshot = await db.collection("weekly_rankings").doc("all_time").get();
+      if (snapshot.exists) held = snapshot.data();
+    } catch (error) {
+      console.error("Reading the Top 10 failed", { message: error.message });
+    }
+    checkedAt = Date.now();
+    return held;
+  };
 }
 
 // ---------- Pages ----------
@@ -174,79 +227,122 @@ function listPage(section, site, pageNumber) {
   const pages = Math.ceil(section.jokes.length / PAGE_SIZE);
   const jokes = section.jokes.slice((pageNumber - 1) * PAGE_SIZE, pageNumber * PAGE_SIZE);
   const address = (number) => (number === 1 ? section.path : `${section.path}?page=${number}`);
-  const count = `${section.jokes.length} ${section.jokes.length === 1 ? "joke" : "jokes"}`;
+  const total = `${section.jokes.length} ${section.jokes.length === 1 ? "joke" : "jokes"}`;
+  const about = `${total}, the most laughed-at first. Tap one for the punchline.${pages > 1 ? ` Page ${pageNumber} of ${pages}.` : ""}`;
 
   const heading = section.kind === "character"
-    ? `<div class="who"><img src="/img/${section.theme.image}" alt="" width="64" height="64"><h1>${escapeHtml(section.heading)}</h1></div>`
-    : `<h1 style="margin-top:34px">${escapeHtml(section.heading)}</h1>`;
+    ? `<div class="who tint" style="${tint(section.theme)}">
+<img src="/img/${section.theme.image}" alt="" width="112" height="112">
+<div><h1>${escapeHtml(section.heading)}</h1>
+<p class="lead">${escapeHtml(section.lead)}</p></div>
+</div>
+<p class="lead">${about}</p>`
+    : `<div class="intro"><h1>${escapeHtml(section.heading)}</h1>
+<p class="lead">${about}</p></div>`;
   const pager = pages > 1
     ? `<nav class="pager" aria-label="Pages">
-${pageNumber > 1 ? `<a href="${address(pageNumber - 1)}" rel="prev">← Back</a>` : "<span></span>"}
-${pageNumber < pages ? `<a href="${address(pageNumber + 1)}" rel="next">More jokes →</a>` : "<span></span>"}
+${pageNumber > 1 ? `<a class="btn plain" href="${address(pageNumber - 1)}" rel="prev">← Back</a>` : "<span></span>"}
+${pageNumber < pages ? `<a class="btn plain" href="${address(pageNumber + 1)}" rel="next">More jokes →</a>` : "<span></span>"}
 </nav>`
     : "";
+  // On a character's page every joke has the same teller, so the row shows the joke type, as in the app
+  const left = (joke) => {
+    if (section.kind !== "character") return undefined;
+    const type = site.types.find((other) => other.id === typeOf(joke));
+    return type ? `<a class="teller" href="${type.path}">${escapeHtml(type.name)}</a>` : `<span class="teller"></span>`;
+  };
 
-  const body = `${topBar()}
-${heading}
-${section.lead ? `<p class="lead">${escapeHtml(section.lead)}</p>` : ""}
-<p class="lead">${count}. Tap one for the punchline.${pages > 1 ? ` Page ${pageNumber} of ${pages}.` : ""}</p>
-<ul class="jokes">
-${jokes.map((joke) => jokeRow(joke)).join("\n")}
-</ul>
+  const body = `${heading}
+<div class="grid" style="margin-top:22px">
+${jokes.map((joke) => jokeCard(joke, { left: left(joke) })).join("\n")}
+</div>
 ${pager}
 ${browse(site, section)}`;
 
   return page({
     title: `${section.title}${pageNumber > 1 ? `, page ${pageNumber}` : ""} | Mr. Funny Jokes`,
-    description: `${count} from ${section.kind === "character" ? section.name : "Mr. Funny and friends"}. Tap a joke for the punchline.`,
+    description: `${total} from ${section.kind === "character" ? section.name : "Mr. Funny and friends"}. Tap a joke for the punchline.`,
     url: `${SITE}${address(pageNumber)}`,
     image: `${SITE}/img/${section.kind === "character" ? section.theme.image : "app-icon.png"}`,
-    theme: section.theme,
     body,
     appArgument: section.appArgument,
-    tall: false,
     campaign: CAMPAIGN,
   });
 }
 
-/** @param {object|null} daily today's joke, a catalog entry */
-function homePage(site, daily) {
+/**
+ * @param {"funny"|"notFunny"} side which list
+ * @param {object} top from `topTen`
+ */
+function topTenPage(site, top, side) {
+  const isFunny = side === "funny";
+  const entries = top[side];
+  const tab = (name, path, face, current) =>
+    `<a href="${path}"${current ? ' aria-current="page"' : ""}>${icon(face)}${name}</a>`;
+  const body = `<div class="intro"><h1>Top 10 jokes</h1>
+<p class="lead">The ten jokes readers rated ${isFunny ? "Funny" : "Not funny"} most.${top.ratings > 0 ? ` ${count(top.ratings, "rating", "ratings")} so far.` : ""}</p>
+<nav class="seg" aria-label="Which Top 10">
+${tab("Funny", TOP_PATH, "funny", isFunny)}
+${tab("Not funny", NOT_FUNNY_PATH, "not", !isFunny)}
+</nav></div>
+${entries.length
+    ? `<div class="list" style="margin-top:22px">
+${entries.map((entry, index) => rankedCard(entry, index, side)).join("\n")}
+</div>`
+    : `<p class="lead">No ratings yet.</p>`}
+${browse(site)}`;
+  return page({
+    title: `${isFunny ? "Top 10 Funniest Jokes" : "Top 10 Not Funny Jokes"} | Mr. Funny Jokes`,
+    description: `The ten jokes readers rated ${isFunny ? "Funny" : "Not funny"} most in Mr. Funny Jokes. Tap a joke for the punchline.`,
+    url: `${SITE}${isFunny ? TOP_PATH : NOT_FUNNY_PATH}`,
+    image: `${SITE}/img/app-icon.png`,
+    body,
+    campaign: CAMPAIGN,
+  });
+}
+
+/**
+ * @param {object|null} daily today's joke, a catalog entry
+ * @param {object} top from `topTen`
+ */
+function homePage(site, daily, top) {
   const featured = site.topics.find((section) => section.inSeason);
-  const body = `${topBar()}
-<h1 style="margin-top:34px">Dad jokes so bad they're good.</h1>
+  const body = `<section class="hero">
+<div>
+<h1>Dad jokes so bad they're good.</h1>
 <p class="lead">Puns, pickup lines, knock-knocks and a new Joke of the Day, from Mr. Funny and friends.</p>
-${daily ? `<h2 class="h">Joke of the Day</h2>
-<ul class="jokes">
-${jokeRow(daily, { href: DAILY_PATH, linkText: "Open the Joke of the Day →" })}
-</ul>` : ""}
-${featured ? `<h2 class="h">In season</h2>
-<div class="chips"><a class="chip" href="${featured.path}"><span aria-hidden="true">${featured.emoji}</span> ${featured.jokes.length} ${escapeHtml(featured.name)}</a></div>` : ""}
+<p class="buttons"><a class="btn big" href="${escapeHtml(appStoreUrl(CAMPAIGN))}">Get the app</a>
+<a class="btn big plain" href="${TOP_PATH}">See the Top 10</a></p>
+</div>
+${daily ? bigJoke(daily.id, daily, { label: "Joke of the Day", heading: "h2", links: linksFor(daily, site) }) : ""}
+</section>
+${top.funny.length ? `<div class="head"><h2>Top 10 jokes${top.ratings > 0 ? `<span>${count(top.ratings, "rating", "ratings")}</span>` : ""}</h2><a href="${TOP_PATH}">See all 10 →</a></div>
+<div class="grid">
+${top.funny.slice(0, 3).map((entry, index) => rankedCard(entry, index, "funny")).join("\n")}
+</div>` : ""}
+${featured ? `<a class="season" href="${featured.path}"><b aria-hidden="true">${featured.emoji}</b>
+<span>${escapeHtml(featured.name)}<small>${count(featured.jokes.length, "joke", "jokes")}, in season now</small></span><i aria-hidden="true">→</i></a>` : ""}
 ${browse(site)}`;
   return page({
     title: "Mr. Funny Jokes: dad jokes, knock-knocks and pickup lines",
     description: "Dad jokes, puns, pickup lines and a new Joke of the Day, from Mr. Funny and friends.",
     url: `${SITE}/`,
     image: `${SITE}/img/app-icon.png`,
-    theme: CHARACTERS.mr_funny,
     body,
-    tall: false,
     campaign: CAMPAIGN,
   });
 }
 
 function notFoundPage(site) {
-  const body = `${topBar()}
-<h1 style="margin-top:34px">That page isn't here.</h1>
-<p class="lead">Plenty of jokes are, though.</p>
+  const body = `<div class="intro"><h1>That page isn't here.</h1>
+<p class="lead">Plenty of jokes are, though.</p></div>
 ${browse(site)}`;
   return page({
     title: "Page not found | Mr. Funny Jokes",
     description: "That page isn't here.",
     url: `${SITE}/`,
     image: `${SITE}/img/app-icon.png`,
-    theme: CHARACTERS.mr_funny,
     body,
-    tall: false,
     campaign: CAMPAIGN,
   });
 }
@@ -255,6 +351,8 @@ function sitemapUrls(site) {
   return [
     `${SITE}/`,
     `${SITE}${DAILY_PATH}`,
+    `${SITE}${TOP_PATH}`,
+    `${SITE}${NOT_FUNNY_PATH}`,
     ...[...site.byPath.keys()].map((path) => `${SITE}${path}`),
     ...site.jokes.map((joke) => `${SITE}/j/${joke.id}`),
   ];
@@ -293,12 +391,13 @@ function dailyJokeReader(db) {
 // ---------- Counting visits ----------
 //
 // No analytics service, no cookies and nothing about the visitor is kept. Each page
-// sends one small request when it opens and one when an App Store link is tapped;
+// sends one small request when it opens, one when an App Store link is tapped and one when a joke is shared;
 // all that is stored is a count for the day (`web_stats/<date>`, Eastern Time):
-//   views.<kind>       page views: home, joke, daily, list, other
+//   views.<kind>       page views: home, joke, daily, top10, list, other
 //   pages.<page>       views of each list page, e.g. dad-jokes, jokes_christmas
 //   sources.<source>   where a visit came from, for views that arrived from outside the site
 //   app_clicks.<kind>  taps on "Get the app", by the kind of page they were on
+//   shares.<kind>      jokes shared (the share sheet finished, or the link was copied), the same way
 // Every name comes from a fixed list, so a made-up request can't add fields.
 
 const STATS_COLLECTION = "web_stats";
@@ -307,6 +406,7 @@ const LIST_PATHS = new Set([...Object.values(CHARACTERS), ...TYPES, ...TOPICS].m
 function pageKind(path) {
   if (path === "/") return "home";
   if (path === DAILY_PATH) return "daily";
+  if (path === TOP_PATH || path === NOT_FUNNY_PATH) return "top10";
   if (jokeIdFromPath(path)) return "joke";
   if (LIST_PATHS.has(path)) return "list";
   return "other";
@@ -335,6 +435,7 @@ function hitCounts(query, increment) {
   if (!path.startsWith("/")) return null;
   const kind = pageKind(path);
   if (query.e === "app") return { app_clicks: { [kind]: increment } };
+  if (query.e === "share") return { shares: { [kind]: increment } };
   if (query.e !== "view") return null;
 
   const counts = { views: { [kind]: increment } };
@@ -354,6 +455,7 @@ function hitCounts(query, increment) {
 function createHandler(db, loadCatalog) {
   const catalog = catalogReader(loadCatalog);
   const dailyJoke = dailyJokeReader(db);
+  const rankings = rankingsReader(db);
 
   // Rebuilt when the catalog is re-read or the day changes (a season can start)
   let built = null;
@@ -387,6 +489,7 @@ function createHandler(db, loadCatalog) {
     }
     const { site, ready } = await currentSite();
     const related = (id, joke) => ({ ...relatedJokes(id, joke, site.jokes), links: linksFor(joke, site) });
+    const home = async () => homePage(site, await dailyJoke(site), topTen(site, await rankings()));
 
     if (path === "/sitemap.xml") {
       if (!ready) return send(res, 503, "no-store", "The sitemap is not ready yet");
@@ -423,16 +526,22 @@ function createHandler(db, loadCatalog) {
         console.error("Joke page failed", { id, message: error.message });
       }
       // A joke link that doesn't name a joke shows the home page, as the app opens Home
-      return send(res, 200, "public, max-age=60", homePage(site, await dailyJoke(site)));
+      return send(res, 200, "public, max-age=60", await home());
     }
 
-    if (path === "/") return send(res, 200, TEN_MINUTES, homePage(site, await dailyJoke(site)));
+    if (path === "/") return send(res, 200, TEN_MINUTES, await home());
+
+    if (path === TOP_PATH || path === NOT_FUNNY_PATH) {
+      if (!ready) return send(res, 503, "no-store", "The Top 10 is not ready yet");
+      const side = path === TOP_PATH ? "funny" : "notFunny";
+      return send(res, 200, TEN_MINUTES, topTenPage(site, topTen(site, await rankings()), side));
+    }
 
     if (path === DAILY_PATH) {
       const joke = await dailyJoke(site);
       if (!joke) return send(res, 503, "no-store", "The joke of the day is not ready yet");
       return send(res, 200, TEN_MINUTES, jokePage(joke.id, joke, related(joke.id, joke), {
-        label: "Joke of the Day", title: "Joke of the Day", url: `${SITE}${DAILY_PATH}`,
+        label: "Joke of the Day", title: "Joke of the Day", url: `${SITE}${DAILY_PATH}`, campaign: CAMPAIGN,
       }));
     }
 
@@ -452,7 +561,7 @@ function createHandler(db, loadCatalog) {
 }
 
 module.exports = {
-  createHandler, buildSite, linksFor, listPage, homePage, notFoundPage, sitemapUrls,
+  createHandler, buildSite, linksFor, listPage, homePage, topTenPage, topTen, notFoundPage, sitemapUrls,
   topicIsInSeason, fallbackDailyJoke, hitCounts, visitSource, pageKind, PAGE_SIZE, MINIMUM_TOPIC_JOKES,
 };
 
@@ -482,7 +591,7 @@ if (require.main === module) {
       .where("__name__", ">=", first).where("__name__", "<=", today).get();
     const sum = (group) => Object.values(group || {}).reduce((total, value) => total + value, 0);
     const list = (group) => Object.entries(group || {}).sort((a, b) => b[1] - a[1]).map(([name, value]) => `${name} ${value}`).join(", ") || "none";
-    const totals = { views: {}, pages: {}, sources: {}, app_clicks: {} };
+    const totals = { views: {}, pages: {}, sources: {}, app_clicks: {}, shares: {} };
     console.log("date        views  app taps  sources");
     for (const doc of snapshot.docs) {
       const day = doc.data();
@@ -496,6 +605,7 @@ if (require.main === module) {
     console.log(`List pages: ${list(totals.pages)}`);
     console.log(`Where visits came from: ${list(totals.sources)}`);
     console.log(`App taps by kind of page: ${list(totals.app_clicks)}`);
+    console.log(`Shares by kind of page: ${list(totals.shares)}`);
   };
 
   (statsDays ? printStats : async () => {
