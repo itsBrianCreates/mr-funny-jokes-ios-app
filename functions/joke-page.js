@@ -1,22 +1,13 @@
 /**
- * The mrfunnyjokes.app website.
+ * One joke's page on mrfunnyjokes.app, and what every page of the site shares:
+ * the page shell, the characters, joke types and topics, and the catalog reader.
+ * The other pages and the routing are in site.js.
  *
  *   /j/<jokeId>   one joke: setup, tap for the punchline, who told it, Get the app,
- *                 then Next joke and a few more jokes like it
- *   /             home page: app name, one line, Get the app
- *   /sitemap.xml  every joke page, for search engines (robots.txt points here)
+ *                 then Next joke, a few more jokes like it and where to find more
  *
- * Pages are built on request, so a joke added to Firestore has a page right away.
  * People with the app never see /j/ pages: the link is a Universal Link and opens
  * the app (see hosting/public/.well-known/apple-app-site-association).
- *
- * The links between jokes and the sitemap come from the catalog file (catalog.js),
- * rebuilt daily, so a joke added today is linked to from tomorrow. Without the file
- * a joke page is served with no links and the sitemap answers 503.
- *
- * Try it on this machine (touches nothing):
- *   node functions/joke-page.js --serve 8788          made-up jokes
- *   node functions/joke-page.js --serve 8788 --live   the published catalog file
  */
 
 const zlib = require("zlib");
@@ -32,13 +23,51 @@ const CAMPAIGN_TOKEN = "share_card";
 
 const SITE = "https://mrfunnyjokes.app";
 
+// `path` is the character's page; `bio` is the one in the app (Character.swift)
 const CHARACTERS = {
-  mr_funny: { name: "Mr. Funny", image: "mr-funny.jpg", bg: "#FDCA01", ink: "#2A1F00", pill: "#FFFFFF", pillInk: "#2A1F00" },
-  mr_love: { name: "Mr. Love", image: "mr-love.jpg", bg: "#D91C72", ink: "#FFFFFF", pill: "#FFFFFF", pillInk: "#B01552" },
-  mr_bad: { name: "Mr. Bad", image: "mr-bad.jpg", bg: "#EA2A20", ink: "#FFFFFF", pill: "#FFFFFF", pillInk: "#C81F15" },
-  mr_sad: { name: "Mr. Sad", image: "mr-sad.jpg", bg: "#067AF0", ink: "#FFFFFF", pill: "#FFFFFF", pillInk: "#0A3F80" },
-  mr_potty: { name: "Mr. Potty", image: "mr-potty.jpg", bg: "#4F270E", ink: "#FFF3DC", pill: "#FFF3DC", pillInk: "#50260E" },
+  mr_funny: { name: "Mr. Funny", path: "/mr-funny", image: "mr-funny.jpg", bg: "#FDCA01", ink: "#2A1F00", pill: "#FFFFFF", pillInk: "#2A1F00",
+    bio: "Dad jokes so good, they're bad. So bad, they're good. Your kids will hate you. You're welcome." },
+  mr_love: { name: "Mr. Love", path: "/mr-love", image: "mr-love.jpg", bg: "#D91C72", ink: "#FFFFFF", pill: "#FFFFFF", pillInk: "#B01552",
+    bio: "Pickup lines so smooth, they actually work. Trust me. I've never been rejected. Not once." },
+  mr_bad: { name: "Mr. Bad", path: "/mr-bad", image: "mr-bad.jpg", bg: "#EA2A20", ink: "#FFFFFF", pill: "#FFFFFF", pillInk: "#C81F15",
+    bio: "Dark humor for twisted minds. If you laughed at that funeral scene, you're in the right place." },
+  mr_sad: { name: "Mr. Sad", path: "/mr-sad", image: "mr-sad.jpg", bg: "#067AF0", ink: "#FFFFFF", pill: "#FFFFFF", pillInk: "#0A3F80",
+    bio: "Jokes so bleak they circle back to funny. Laugh now, cry later. Or both at once." },
+  mr_potty: { name: "Mr. Potty", path: "/mr-potty", image: "mr-potty.jpg", bg: "#4F270E", ink: "#FFF3DC", pill: "#FFF3DC", pillInk: "#50260E",
+    bio: "Farts, butts, and bodily functions. Juvenile? Absolutely. Hilarious? Also yes." },
 };
+
+// The three joke types the app filters by. Any other `type` value counts as a dad joke, as in the app.
+const TYPES = [
+  { id: "dad_joke", name: "Dad Jokes", path: "/dad-jokes" },
+  { id: "knock_knock", name: "Knock-Knock Jokes", path: "/knock-knock-jokes" },
+  { id: "pickup_line", name: "Pickup Lines", path: "/pickup-lines" },
+];
+
+function typeOf(joke) {
+  return joke.type === "knock_knock" || joke.type === "pickup_line" ? joke.type : "dad_joke";
+}
+
+// The same topics as the app's Search tab (JokeTopic.all), each a group of tags.
+// Keep the two lists in step. A topic gets a page once it has 15 jokes (site.js).
+const TOPICS = [
+  { id: "thanksgiving", name: "Thanksgiving", emoji: "🦃", tags: ["thanksgiving"] },
+  { id: "christmas", name: "Christmas", emoji: "🎄", tags: ["christmas"] },
+  { id: "halloween", name: "Halloween", emoji: "🎃", tags: ["halloween"] },
+  { id: "food", name: "Food", emoji: "🍕", tags: ["food"] },
+  { id: "animals", name: "Animals", emoji: "🐶", tags: ["animals"] },
+  { id: "science_tech", name: "Science & Tech", emoji: "🔬", tags: ["science", "technology", "tech"] },
+  { id: "family", name: "Family", emoji: "👨‍👩‍👧", tags: ["family"] },
+  { id: "health", name: "Health", emoji: "🩺", tags: ["health"] },
+  { id: "work", name: "Work", emoji: "💼", tags: ["work"] },
+  { id: "romance", name: "Romance", emoji: "💘", tags: ["romantic", "romance", "relationships", "sweet"] },
+  { id: "travel", name: "Travel", emoji: "✈️", tags: ["travel"] },
+  { id: "school", name: "School", emoji: "🎒", tags: ["school"] },
+  { id: "sports", name: "Sports", emoji: "⚽️", tags: ["sports"] },
+  { id: "weather_nature", name: "Nature", emoji: "🌦️", tags: ["weather", "nature"] },
+  { id: "music", name: "Music", emoji: "🎵", tags: ["music"] },
+  { id: "movies", name: "Movies", emoji: "🎬", tags: ["movies"] },
+].map((topic) => ({ ...topic, path: `/jokes/${topic.name.toLowerCase().replace(/[^a-z]+/g, "-")}` }));
 
 function appStoreUrl(campaign = CAMPAIGN_TOKEN) {
   const params = new URLSearchParams({ ct: campaign, mt: "8" });
@@ -100,8 +129,11 @@ function splitJoke(text, type) {
 /**
  * `cta: false` leaves out "Get the app", for pages with a button of their own.
  * `after` is drawn under the first screen, reached by scrolling.
+ * `tall: false` is for pages that are a list, not one screen: no full-height first screen.
+ * `campaign` is the App Store campaign the button reports (default `share_card`).
  */
-function page({ title, description, url, image, theme, body, appArgument, cta = true, after = "" }) {
+function page({ title, description, url, image, theme, body, appArgument, cta = true, after = "", tall = true, campaign }) {
+  const line = "color-mix(in srgb,currentColor 22%,transparent)";
   const smartBanner = `app-id=${APP_STORE_ID}${appArgument ? `, app-argument=${appArgument}` : ""}`;
   return `<!DOCTYPE html>
 <html lang="en">
@@ -132,7 +164,34 @@ main{position:relative;width:100%;max-width:560px;min-height:100vh;min-height:10
   padding:max(28px,env(safe-area-inset-top)) 24px max(24px,env(safe-area-inset-bottom))}
 .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:17px;color:inherit;text-decoration:none}
 .brand img{width:36px;height:36px;border-radius:9px}
+main.flow{min-height:0}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.get{flex:none;padding:10px 15px;border-radius:999px;background:#000;color:#fff;font-size:14px;font-weight:800;text-decoration:none}
 .label{margin-top:34px;font-size:16px;font-weight:800}
+.label a{color:inherit;text-decoration:none}
+.lead{margin-top:12px;font-size:17px;line-height:1.35;font-weight:700}
+.h{margin-top:34px;font-size:16px;font-weight:800;opacity:.8}
+.who{display:flex;align-items:center;gap:14px;margin-top:34px}
+.who img{width:64px;height:64px;border-radius:50%}
+.who h1{margin-top:0}
+.jokes{list-style:none;margin-top:14px}
+.jokes li{border-top:1px solid ${line}}
+.jokes li:last-child{border-bottom:1px solid ${line}}
+.jokes summary,.jokes li>a{display:block;list-style:none;cursor:pointer;padding:16px 0;color:inherit;text-decoration:none;
+  font-size:20px;line-height:1.25;font-weight:800;text-wrap:balance}
+.jokes summary::-webkit-details-marker{display:none}
+.jokes .punch{display:inline-block;padding:.5em .75em;border-radius:.8em;background:${theme.pill};color:${theme.pillInk};
+  font-size:19px;line-height:1.2;font-weight:900;white-space:pre-line;box-shadow:0 8px 20px rgba(0,0,0,.12)}
+.jokes .open{display:block;padding:14px 0 16px;color:inherit;font-size:14px;font-weight:700;opacity:.85}
+.pager{display:flex;justify-content:space-between;gap:12px;margin-top:8px}
+.pager a{padding:14px 0;color:inherit;font-size:16px;font-weight:800}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 15px;border-radius:999px;
+  background:${theme.pill};color:${theme.pillInk};font-size:15px;font-weight:800;text-decoration:none}
+.people{display:flex;justify-content:space-between;gap:8px;margin-top:14px}
+.people a{flex:1 1 0;min-width:0;color:inherit;text-align:center;text-decoration:none;font-size:13px;font-weight:800}
+.people img{display:block;width:100%;max-width:72px;aspect-ratio:1;margin:0 auto 6px;border-radius:50%;object-fit:cover}
+main.flow .cta{margin-top:34px}
 h1{margin-top:12px;font-size:clamp(30px,9.4vw,46px);line-height:1.12;font-weight:900;letter-spacing:-.01em;text-wrap:balance}
 h1.long{font-size:clamp(24px,7vw,34px)}
 .pill{display:inline-block;margin-top:20px;padding:.5em .75em;border-radius:.8em;background:${theme.pill};color:${theme.pillInk};
@@ -161,16 +220,16 @@ h1.long{font-size:clamp(24px,7vw,34px)}
 .sub a{color:inherit}
 .more{width:100%;max-width:560px;padding:8px 24px max(32px,env(safe-area-inset-bottom))}
 .more h2{font-size:16px;font-weight:800;opacity:.8}
-.more ul{list-style:none;margin-top:8px}
+.more ul{list-style:none;margin:8px 0 12px}
 .more li a{display:block;padding:14px 0;border-top:1px solid color-mix(in srgb,currentColor 22%,transparent);
   color:inherit;text-decoration:none;font-size:19px;line-height:1.25;font-weight:800;text-wrap:balance}
 @media (prefers-reduced-motion:reduce){.pop{animation:none}}
 </style>
 </head>
 <body>
-<main>
+<main${tall ? "" : ' class="flow"'}>
 ${body}
-${cta ? `<a class="cta" href="${escapeHtml(appStoreUrl())}">Get the app</a>` : ""}
+${cta ? `<a class="cta" href="${escapeHtml(appStoreUrl(campaign))}">Get the app</a>` : ""}
 <p class="sub">Mr. Funny Jokes for iPhone · <a href="/privacy">Privacy</a></p>
 </main>
 ${after}
@@ -182,32 +241,15 @@ function brand() {
   return `<a class="brand" href="/"><img src="/img/app-icon.png" alt="">Mr. Funny Jokes</a>`;
 }
 
-function homePage() {
-  const theme = CHARACTERS.mr_funny;
-  const body = `<div class="content">
-${brand()}
-<h1 style="margin-top:34px">Dad jokes so bad they're good.</h1>
-<p class="label" style="margin-top:16px;font-weight:700">Puns, pickup lines, knock-knocks and a new Joke of the Day, from Mr. Funny and friends.</p>
-</div>
-<div class="face" role="presentation"></div>
-<div class="spacer"></div>`;
-  return page({
-    title: "Mr. Funny Jokes",
-    description: "Dad jokes, puns, pickup lines and a new Joke of the Day, from Mr. Funny and friends.",
-    url: `${SITE}/`,
-    image: `${SITE}/img/app-icon.png`,
-    theme,
-    body,
-  });
-}
-
 /** The setup as link text: a setup that stops mid-sentence ends in "…", as on the app's cards */
 function teaser(text, type) {
   const { setup, isKnockKnock, setupLines } = splitJoke(text, type);
   if (isKnockKnock) return setupLines.join(" ");
   const line = setup.replace(/\s*\n\s*/g, " ");
+  // "…the word "poop,"" becomes "…the word "poop…""
+  if (/[,;:]["”’']?$/.test(line)) return line.replace(/[,;:](["”’']?)$/, "…$1");
   if (/[.?!…"”’')]$/.test(line)) return line;
-  return `${line.replace(/[,;:]$/, "")}…`;
+  return `${line}…`;
 }
 
 const NOT_A_TOPIC = new Set(["wordplay"]);
@@ -239,11 +281,18 @@ function relatedJokes(id, joke, jokes, count = 4) {
   return { next: next || null, more };
 }
 
-/** @param {{next: object|null, more: object[]}} [related] from `relatedJokes` */
-function jokePage(id, joke, related = { next: null, more: [] }) {
+/**
+ * @param {{next: object|null, more: object[], links?: {name: string, path: string}[]}} [related]
+ *   `next` and `more` from `relatedJokes`; `links` are the pages this joke is listed on
+ * @param {{label?: string, title?: string, url?: string}} [options] for a page that shows a joke
+ *   under another address, like the joke of the day
+ */
+function jokePage(id, joke, related = {}, options = {}) {
+  related = { next: null, more: [], links: [], ...related };
   const theme = CHARACTERS[joke.character] || CHARACTERS.mr_funny;
   const { setup, punchline, isKnockKnock, setupLines, punchlineLines } = splitJoke(joke.text, joke.type);
-  const url = `${SITE}/j/${id}`;
+  const jokeUrl = `${SITE}/j/${id}`;
+  const url = options.url || jokeUrl;
 
   let jokeHtml;
   if (isKnockKnock) {
@@ -267,17 +316,24 @@ ${punchline ? `<div><div class="pill${longPill} hidden js-punch">${escapeHtml(pu
   const nextLink = related.next
     ? `<p><a class="next js-next${hasPunchline ? " hidden" : ""}" href="/j/${escapeHtml(related.next.id)}">Next joke →</a></p>`
     : "";
-  const after = related.more.length
-    ? `<nav class="more" aria-label="More jokes">
-<h2>More jokes</h2>
+  const moreList = related.more.length
+    ? `<h2>More jokes</h2>
 <ul>
 ${related.more.map((other) => `<li><a href="/j/${escapeHtml(other.id)}">${escapeHtml(teaser(other.text, other.type))}</a></li>`).join("\n")}
-</ul>
-</nav>`
+</ul>`
     : "";
+  const chips = related.links.length
+    ? `<div class="chips">
+${related.links.map((link) => `<a class="chip" href="${escapeHtml(link.path)}">${escapeHtml(link.name)}</a>`).join("\n")}
+</div>`
+    : "";
+  const after = moreList || chips ? `<nav class="more" aria-label="More jokes">\n${moreList}\n${chips}\n</nav>` : "";
+  const teller = theme.path && related.links.some((link) => link.path === theme.path)
+    ? `<a href="${theme.path}">${escapeHtml(theme.name)}</a>`
+    : escapeHtml(theme.name);
   const body = `<div class="content">
 ${brand()}
-<p class="label">${escapeHtml(theme.name)}</p>
+<p class="label">${options.label ? `${escapeHtml(options.label)} · ` : ""}${teller}</p>
 ${jokeHtml}
 ${hasPunchline ? `<button class="reveal js-reveal" type="button">👆 Tap for the punchline</button>` : ""}
 ${nextLink}
@@ -307,18 +363,18 @@ ${nextLink}
   // The link preview shows the setup only, so the punchline is still a surprise
   const title = isKnockKnock ? setupLines.join(" ") : setup;
   return page({
-    title,
+    title: options.title ? `${options.title}: ${title}` : title,
     description: `${hasPunchline ? "Tap for the punchline. " : ""}A joke from ${theme.name} in Mr. Funny Jokes.`,
     url,
     image: `${SITE}/img/${theme.image}`,
     theme,
     body,
-    appArgument: url,
+    appArgument: jokeUrl,
     after,
   });
 }
 
-// ---------- The catalog, for links and the sitemap ----------
+// ---------- The catalog, which every page but the joke itself is built from ----------
 
 /** How long one function instance keeps the catalog before reading it again */
 const MEMORY_SECONDS = 300;
@@ -357,8 +413,8 @@ function catalogReader(load) {
   };
 }
 
-function sitemap(jokes) {
-  const urls = [`${SITE}/`, ...jokes.map((joke) => `${SITE}/j/${joke.id}`)];
+/** @param {string[]} urls full addresses */
+function sitemap(urls) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map((url) => `<url><loc>${escapeHtml(url)}</loc></url>`).join("\n")}
@@ -366,108 +422,7 @@ ${urls.map((url) => `<url><loc>${escapeHtml(url)}</loc></url>`).join("\n")}
 `;
 }
 
-/**
- * Express-style handler, given the Firestore instance to read jokes from and,
- * for the links between jokes and the sitemap, `loadCatalog` from catalog.js.
- */
-function createHandler(db, loadCatalog) {
-  const catalog = catalogReader(loadCatalog);
-
-  return async (req, res) => {
-    if (req.path === "/sitemap.xml") {
-      const jokes = await catalog();
-      if (!jokes) {
-        res.set("Cache-Control", "no-store").status(503).send("The sitemap is not ready yet");
-        return;
-      }
-      res.set("Content-Type", "application/xml; charset=utf-8");
-      res.set("Cache-Control", "public, max-age=3600, s-maxage=3600");
-      res.status(200).send(sitemap(jokes));
-      return;
-    }
-
-    const id = jokeIdFromPath(req.path);
-    if (id) {
-      try {
-        const [snapshot, jokes] = await Promise.all([db.collection("jokes").doc(id).get(), catalog()]);
-        if (snapshot.exists) {
-          const joke = snapshot.data();
-          res.set("Cache-Control", "public, max-age=300, s-maxage=3600");
-          res.status(200).send(jokePage(id, joke, relatedJokes(id, joke, jokes)));
-          return;
-        }
-      } catch (error) {
-        console.error("Joke page failed", { id, message: error.message });
-      }
-    }
-    // The home page, and any joke link that doesn't name a joke
-    res.set("Cache-Control", id ? "public, max-age=60" : "public, max-age=300, s-maxage=3600");
-    res.status(200).send(homePage());
-  };
-}
-
 module.exports = {
-  createHandler, homePage, jokePage, splitJoke, jokeIdFromPath, appStoreUrl,
-  relatedJokes, teaser, sitemap, page, brand, escapeHtml, CHARACTERS, SITE,
+  jokePage, splitJoke, jokeIdFromPath, appStoreUrl, relatedJokes, teaser, catalogReader, sitemap,
+  page, brand, escapeHtml, typeOf, CHARACTERS, TYPES, TOPICS, SITE,
 };
-
-// ---------- Command line: the site on this machine ----------
-
-if (require.main === module) {
-  const fs = require("fs");
-  const path = require("path");
-  const { buildCatalogFile, syntheticDocuments } = require("./catalog");
-
-  const args = process.argv.slice(2);
-  const port = parseInt(args[args.indexOf("--serve") + 1], 10);
-  if (!args.includes("--serve") || !port) {
-    console.error("Usage: node functions/joke-page.js --serve <port> [--live]");
-    process.exit(1);
-  }
-
-  (async () => {
-    let gzip;
-    if (args.includes("--live")) {
-      const response = await fetch(`${SITE}/catalog/jokes.json`);
-      if (!response.ok) throw new Error(`The catalog file answered ${response.status}`);
-      gzip = zlib.gzipSync(Buffer.from(await response.arrayBuffer()));
-    } else {
-      gzip = buildCatalogFile(syntheticDocuments(300)).gzip;
-    }
-    const jokes = new Map(JSON.parse(zlib.gunzipSync(gzip).toString("utf8")).jokes.map((joke) => [joke.id, joke]));
-
-    // Stands in for Firestore: the jokes are the ones in the file
-    const db = {
-      collection: () => ({
-        doc: (id) => ({ get: async () => ({ exists: jokes.has(id), data: () => jokes.get(id) }) }),
-      }),
-    };
-    const handler = createHandler(db, async () => ({ gzip }));
-    const publicFolder = path.join(__dirname, "..", "hosting", "public");
-    const types = { ".jpg": "image/jpeg", ".png": "image/png", ".txt": "text/plain; charset=utf-8", ".html": "text/html; charset=utf-8" };
-
-    require("http").createServer((req, res) => {
-      req.path = new URL(req.url, "http://localhost").pathname;
-      // Firebase Hosting serves files in hosting/public before any function
-      const file = path.join(publicFolder, path.normalize(req.path));
-      if (req.path !== "/" && file.startsWith(publicFolder) && fs.existsSync(file) && fs.statSync(file).isFile()) {
-        res.setHeader("Content-Type", types[path.extname(file)] || "application/octet-stream");
-        res.end(fs.readFileSync(file));
-        return;
-      }
-      res.set = (name, value) => { res.setHeader(name, value); return res; };
-      res.status = (code) => { res.statusCode = code; return res; };
-      res.send = (body) => {
-        if (!res.getHeader("Content-Type")) res.setHeader("Content-Type", "text/html; charset=utf-8");
-        res.end(body);
-      };
-      handler(req, res);
-    }).listen(port, () => {
-      const first = [...jokes.keys()][0];
-      console.log(`${jokes.size} jokes on http://localhost:${port}/j/${first} and /sitemap.xml`);
-    });
-  })().catch((error) => {
-    console.error(error);
-    process.exit(1);
-  });
-}
