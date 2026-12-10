@@ -29,7 +29,7 @@ const SITE = "https://mrfunnyjokes.app";
 // yellow a step softer: the web pages tint a card with `bright` and draw the punchline in it. `bg`, `ink` and `pill` are the
 // stronger colors of the link-preview picture (share-card.js).
 const CHARACTERS = {
-  mr_funny: { name: "Mr. Funny", path: "/mr-funny", image: "mr-funny.jpg", bright: "#FFD84D", brightInk: "#2A1F00", bg: "#FDCA01", ink: "#2A1F00", pill: "#FFFFFF", pillInk: "#2A1F00",
+  mr_funny: { name: "Mr. Funny", path: "/mr-funny", image: "mr-funny.jpg", bright: "#FFD84D", brightInk: "#2A1F00", tintBackground: "var(--soft)", bg: "#FDCA01", ink: "#2A1F00", pill: "#FFFFFF", pillInk: "#2A1F00",
     bio: "Dad jokes so good, they're bad. So bad, they're good. Your kids will hate you. You're welcome." },
   mr_love: { name: "Mr. Love", path: "/mr-love", image: "mr-love.jpg", bright: "#FF5CA5", brightInk: "#260412", bg: "#D91C72", ink: "#FFFFFF", pill: "#FFFFFF", pillInk: "#B01552",
     bio: "Pickup lines so smooth, they actually work. Trust me. I've never been rejected. Not once." },
@@ -143,8 +143,12 @@ function compact(value) {
 
 const icon = (name) => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
-/** The teller's color, for a card that is tinted with it and a punchline drawn in it */
-const tint = (theme) => `--t:${theme.bright};--ti:${theme.brightInk}`;
+/**
+ * The teller's color, for a card that is tinted with it and a punchline drawn in it.
+ * Mr. Funny's tint is the yellow of the "Get the app" box (`--soft`): a light mix of
+ * his yellow could not be told from the cream page.
+ */
+const tint = (theme) => `--t:${theme.bright};--ti:${theme.brightInk}${theme.tintBackground ? `;--tb:${theme.tintBackground}` : ""}`;
 
 // The two faces are the app's (FaceIcon): a yellow laughing one for Funny, a red frowning one for Not funny
 const ICONS = `<svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -192,7 +196,7 @@ h1{font-size:clamp(30px,5vw,50px);line-height:1.08;font-weight:900;letter-spacin
 .head span{margin-left:10px;font-size:15px;font-weight:700;color:var(--quiet)}
 .head a{font-size:15px;font-weight:800;white-space:nowrap}
 .hero{display:grid;gap:26px;margin-top:20px;align-items:center}
-.tint,.card.tint{background:color-mix(in srgb,var(--t) var(--mix),var(--card))}
+.tint,.card.tint{background:var(--tb,color-mix(in srgb,var(--t) var(--mix),var(--card)))}
 
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}
 .list{display:grid;gap:14px;max-width:720px}
@@ -281,7 +285,7 @@ details[open] .hint{display:none}
 
 @media (min-width:720px){
   .people{gap:14px}
-  .person{padding:22px 14px 18px;border-radius:22px;font-size:17px;background:color-mix(in srgb,var(--t) var(--mix),var(--card))}
+  .person{padding:22px 14px 18px;border-radius:22px;font-size:17px;background:var(--tb,color-mix(in srgb,var(--t) var(--mix),var(--card)))}
   .person small{display:block;font-size:13px;line-height:1.4;font-weight:600;color:var(--quiet)}
 }
 @media (min-width:900px){
