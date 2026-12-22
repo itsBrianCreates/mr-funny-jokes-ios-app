@@ -69,6 +69,7 @@ extension View {
             // A deep link can swap the page at the same depth (topic A for topic B).
             // Without its own identity the new page keeps the old one's joke list.
             .id(destination)
+            .jokeZoomSpace()
         }
     }
 }

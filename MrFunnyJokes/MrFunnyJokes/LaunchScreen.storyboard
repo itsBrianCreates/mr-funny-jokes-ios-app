@@ -17,22 +17,24 @@
                         <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
-                            <!-- App title label - centered and styled to match SplashScreenView -->
-                            <label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="Mr. Funny Jokes" textAlignment="center" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="titleLabel">
-                                <rect key="frame" x="46.666666666666664" y="280" width="300" height="50"/>
-                                <fontDescription key="fontDescription" type="boldSystem" pointSize="36"/>
-                                <color key="textColor" systemColor="labelColor"/>
-                                <nil key="highlightedColor"/>
-                            </label>
+                            <!-- The same two images, in the same place, as the first frame of SplashScreenView, so nothing changes when the app takes over. Made by scripts/make-launch-images.swift. -->
+                            <imageView userInteractionEnabled="NO" contentMode="scaleToFill" horizontalHuggingPriority="1" verticalHuggingPriority="1" horizontalCompressionResistancePriority="1" verticalCompressionResistancePriority="1" image="LaunchBackground" translatesAutoresizingMaskIntoConstraints="NO" id="bgd-Im-001">
+                                <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                            </imageView>
+                            <imageView userInteractionEnabled="NO" contentMode="scaleToFill" image="LaunchTitle" translatesAutoresizingMaskIntoConstraints="NO" id="ttl-Im-001">
+                                <rect key="frame" x="39.666666666666657" y="261" width="314" height="50"/>
+                            </imageView>
                         </subviews>
                         <viewLayoutGuide key="safeArea" id="6Tk-OE-BBY"/>
                         <color key="backgroundColor" systemColor="systemBackgroundColor"/>
                         <constraints>
-                            <!-- Title label constraints - centered to match SplashScreenView positioning -->
-                            <constraint firstItem="titleLabel" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="title-centerX"/>
-                            <constraint firstItem="titleLabel" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" constant="-140" id="title-centerY"/>
-                            <constraint firstItem="titleLabel" firstAttribute="leading" relation="greaterThanOrEqual" secondItem="6Tk-OE-BBY" secondAttribute="leading" constant="20" id="title-leading"/>
-                            <constraint firstAttribute="trailing" relation="greaterThanOrEqual" secondItem="titleLabel" secondAttribute="trailing" constant="20" id="title-trailing"/>
+                            <constraint firstItem="bgd-Im-001" firstAttribute="top" secondItem="Ze5-6b-2t3" secondAttribute="top" id="bgd-to-p01"/>
+                            <constraint firstItem="bgd-Im-001" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="bgd-le-a01"/>
+                            <constraint firstAttribute="bottom" secondItem="bgd-Im-001" secondAttribute="bottom" id="bgd-bo-t01"/>
+                            <constraint firstAttribute="trailing" secondItem="bgd-Im-001" secondAttribute="trailing" id="bgd-tr-a01"/>
+                            <!-- 140pt above the middle: SplashScreenView.titleOffset -->
+                            <constraint firstItem="ttl-Im-001" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="ttl-ce-x01"/>
+                            <constraint firstItem="ttl-Im-001" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" constant="-140" id="ttl-ce-y01"/>
                         </constraints>
                     </view>
                 </viewController>
@@ -42,9 +44,8 @@
         </scene>
     </scenes>
     <resources>
-        <systemColor name="labelColor">
-            <color white="0.0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
-        </systemColor>
+        <image name="LaunchBackground" width="8" height="1000"/>
+        <image name="LaunchTitle" width="314" height="50"/>
         <systemColor name="systemBackgroundColor">
             <color white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
         </systemColor>

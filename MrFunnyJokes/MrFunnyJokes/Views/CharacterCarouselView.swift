@@ -58,8 +58,13 @@ struct CharacterCarouselView: View {
 struct CharacterCircleView: View {
     let character: JokeCharacter
 
-    /// Size of the circular image
-    private let circleSize: CGFloat = 56
+    /// Size of the circular image. The splash screen's faces are the same size.
+    static let circleSize: CGFloat = 56
+
+    /// At launch the splash flies its faces here; until they land these stay hidden
+    @Environment(SplashHandoff.self) private var splashHandoff: SplashHandoff?
+
+    private var isWaitingForSplash: Bool { splashHandoff?.isHoldingFaces == true }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -67,12 +72,19 @@ struct CharacterCircleView: View {
             Image(character.imageName)
                 .resizable()
                 .scaledToFill()
-                .frame(width: circleSize, height: circleSize)
+                .frame(width: Self.circleSize, height: Self.circleSize)
                 .clipShape(Circle())
                 .overlay(
                     Circle()
                         .strokeBorder(character.color.opacity(0.3), lineWidth: 2)
                 )
+                .opacity(isWaitingForSplash ? 0 : 1)
+                // Only while the splash is up, so scrolling reports nothing
+                .onGeometryChange(for: CGRect.self) { [isWaitingForSplash] geometry in
+                    isWaitingForSplash ? geometry.frame(in: .global) : .zero
+                } action: { frame in
+                    splashHandoff?.setHomeFace(character, frame: frame)
+                }
 
             // Character name
             Text(character.name)
@@ -83,7 +95,7 @@ struct CharacterCircleView: View {
                 // "Mr. Funny" is a hair wider than the circle
                 .minimumScaleFactor(0.85)
         }
-        .frame(width: circleSize)
+        .frame(width: Self.circleSize)
         .contentShape(Rectangle())
     }
 }

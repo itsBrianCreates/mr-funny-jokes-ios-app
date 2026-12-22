@@ -15,6 +15,8 @@ struct JokeFullScreenView: View {
     var list: [Joke] = []
     /// The page the joke was opened on, so its chips don't link back to that page
     var openedFrom: JokeDestination? = nil
+    /// The page of cards it grows out of, if it was opened from one
+    var zoomSpace: Namespace.ID? = nil
     /// The system appearance, passed in because this view hides the status bar and
     /// paints its own colors
     let isDark: Bool
@@ -30,6 +32,10 @@ struct JokeFullScreenView: View {
     /// True while a page change is sliding into place
     @State private var isSettling = false
     @State private var pageWidth: CGFloat = 0
+    /// Stands in for `zoomSpace` when there is no card to grow out of
+    @Namespace private var noCards
+    /// False until the first page turn
+    @State private var hasMoved = false
 
     private var jokes: [Joke] { queue.isEmpty ? [openedJoke] : queue }
     private var hasNext: Bool { index < jokes.count - 1 }
@@ -53,40 +59,36 @@ struct JokeFullScreenView: View {
             pages(width: width, leadingInset: insets.leading, trailingInset: insets.trailing)
                 .frame(width: width)
                 .ignoresSafeArea(.container, edges: .horizontal)
+                // Behind a page pulled past the end of the list
+                .background {
+                    JokePalette.palette(for: jokes[index].teller).fullScreenColors(isDark: isDark).background
+                        .ignoresSafeArea()
+                }
                 .onChange(of: width, initial: true) { _, width in pageWidth = width }
         }
         .gesture(
-            DragGesture(minimumDistance: 20)
-                .onChanged { value in
-                    guard !isSettling else { return }
-                    let translation = value.translation
-                    guard abs(translation.width) > abs(translation.height) else { return }
-                    // Nothing that way: the page gives a little, then springs back
-                    let isBlocked = translation.width < 0 ? !hasNext : !hasPrevious
-                    dragOffset = isBlocked ? translation.width / 3 : translation.width
+            SidewaysPan { translation in
+                guard !isSettling else { return }
+                // Nothing that way: the page gives a little, then springs back
+                let isBlocked = translation < 0 ? !hasNext : !hasPrevious
+                dragOffset = isBlocked ? translation / 3 : translation
+            } onEnded: { translation, projected in
+                guard !isSettling else { return }
+                if hasNext, translation < -80 || (dragOffset < 0 && projected < -pageWidth / 2) {
+                    move(by: 1)
+                } else if hasPrevious, translation > 80 || (dragOffset > 0 && projected > pageWidth / 2) {
+                    move(by: -1)
+                } else {
+                    withAnimation(.snappy(duration: 0.25)) { dragOffset = 0 }
                 }
-                .onEnded { value in
-                    guard !isSettling else { return }
-                    let translation = value.translation
-                    // Pull down to close
-                    if translation.height > 120, abs(translation.width) < 100 {
-                        dismiss()
-                        return
-                    }
-                    let flick = value.predictedEndTranslation.width
-                    if hasNext, translation.width < -80 || (dragOffset < 0 && flick < -pageWidth / 2) {
-                        move(by: 1)
-                    } else if hasPrevious, translation.width > 80 || (dragOffset > 0 && flick > pageWidth / 2) {
-                        move(by: -1)
-                    } else {
-                        withAnimation(.snappy(duration: 0.25)) { dragOffset = 0 }
-                    }
-                }
+            }
         )
         .statusBarHidden()
         .environment(\.currentJokeDestination, openedFrom)
         .onAppear(perform: buildQueue)
         .accessibilityAction(.escape) { dismiss() }
+        // Follows the reader: closing goes to the card of the joke on screen
+        .navigationTransition(.zoom(sourceID: jokes[index].id, in: zoomSpace ?? noCards))
     }
 
     /// The joke on screen with its neighbours a screen's width to each side
@@ -99,6 +101,7 @@ struct JokeFullScreenView: View {
                     isJokeOfTheDay: isJokeOfTheDay(entry.joke),
                     isDark: isDark,
                     isCurrent: entry.position == index,
+                    isOpening: !hasMoved,
                     leadingInset: leadingInset,
                     trailingInset: trailingInset,
                     onNext: entry.position < jokes.count - 1 ? { move(by: 1) } : nil,
@@ -139,6 +142,7 @@ struct JokeFullScreenView: View {
                 dragOffset = 0
             }
             isSettling = false
+            hasMoved = true
             viewModel.markJokeImpression(jokes[index])
         }
         guard !reduceMotion, pageWidth > 0 else {
@@ -150,6 +154,58 @@ struct JokeFullScreenView: View {
             dragOffset = -CGFloat(step) * pageWidth
         } completion: {
             land()
+        }
+    }
+}
+
+// MARK: - Sideways Pan
+
+/// The drag that turns the page. Only sideways drags are its business; anything else
+/// is left to the system, whose zoom closes the screen on a pull down, following the
+/// finger. That zoom also closes on a swipe to the right, which here means "back one
+/// joke", so this has to win: every other pan waits until this one has passed on the
+/// drag. SwiftUI's `DragGesture` has no say over the system's, hence UIKit.
+private struct SidewaysPan: UIGestureRecognizerRepresentable {
+    /// How far, so far
+    let onChanged: (CGFloat) -> Void
+    /// How far, and how far it would have coasted
+    let onEnded: (_ translation: CGFloat, _ projected: CGFloat) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        let translation = pan.translation(in: pan.view).x
+        switch pan.state {
+        case .began, .changed:
+            onChanged(translation)
+        case .ended:
+            onEnded(translation, translation + pan.velocity(in: pan.view).x * 0.25)
+        case .cancelled, .failed:
+            onEnded(0, 0)
+        default:
+            break
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.x) > abs(velocity.y)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy other: UIGestureRecognizer
+        ) -> Bool {
+            other is UIPanGestureRecognizer
         }
     }
 }
@@ -169,6 +225,9 @@ private struct JokeFullScreenPage: View {
     let isDark: Bool
     /// True for the joke on screen, false for the neighbours waiting at its sides
     let isCurrent: Bool
+    /// True until the reader turns a page: this joke arrived with the screen itself,
+    /// growing out of its card
+    let isOpening: Bool
     /// The screen's side safe area (the closed iPhone Duo's corner camera), which
     /// only the top buttons keep clear of
     let leadingInset: CGFloat
@@ -193,7 +252,9 @@ private struct JokeFullScreenPage: View {
     @State private var hasSettled = false
     /// The entrance, in two beats: the teller's picture pops in, then the joke
     /// rises into place. The page's color and its buttons slide in with the swipe;
-    /// these wait until the page has landed.
+    /// these wait until the page has landed. When the screen opens, the joke is
+    /// already in place, because it grows out of the card that shows it, and only the
+    /// picture waits.
     @State private var tellerIsIn = false
     @State private var jokeIsIn = false
 
@@ -334,17 +395,28 @@ private struct JokeFullScreenPage: View {
 
     /// Plays when this joke becomes the one on screen. The joke is what the reader
     /// came for, so it is in place under a fifth of a second after the page lands;
-    /// the picture's bounce finishes just behind it.
+    /// the picture's bounce finishes just behind it. When the screen opens, the
+    /// picture waits until it has finished growing: a bounce during that is lost.
     private func enter() {
         guard !reduceMotion else {
             tellerIsIn = true
             jokeIsIn = true
             return
         }
-        withAnimation(.bouncy(duration: 0.26, extraBounce: 0.2)) { tellerIsIn = true }
+        let pop = Animation.bouncy(duration: 0.26, extraBounce: 0.2)
+        guard !isOpening else {
+            jokeIsIn = true
+            withAnimation(pop.delay(Self.openingDuration)) { tellerIsIn = true }
+            knock(after: Self.openingDuration)
+            return
+        }
+        withAnimation(pop) { tellerIsIn = true }
         withAnimation(.snappy(duration: 0.16).delay(0.02)) { jokeIsIn = true }
         knock()
     }
+
+    /// How long the screen takes to grow out of its card, near enough
+    private static let openingDuration: Double = 0.4
 
     // MARK: - Knock-Knock
 
@@ -360,11 +432,11 @@ private struct JokeFullScreenPage: View {
 
     /// Two thuds and two shakes of the first bubble, once the page has landed.
     /// Only for a knock-knock nobody has answered yet.
-    private func knock() {
+    private func knock(after wait: Double = 0) {
         guard let script = chatScript, reveal != .all,
               chatLinesOut <= (script.firstIndex { $0.isReply } ?? 0) else { return }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(0.22))
+            try? await Task.sleep(for: .seconds(wait + 0.22))
             guard isCurrent else { return }
             HapticManager.shared.rigid()
             if !reduceMotion {
@@ -462,7 +534,7 @@ private struct JokeFullScreenPage: View {
                 .lineLimit(1)
                 .fixedSize()
                 .opacity(joke.hasPunchline && hasSettled ? 0 : 1)
-                .opacity(jokeIsIn ? 1 : 0)
+                .opacity(tellerIsIn ? 1 : 0)
                 // The picture above already reads the name out
                 .accessibilityHidden(true)
         }
@@ -761,6 +833,9 @@ struct FullScreenJoke: Identifiable {
     var list: [Joke] = []
     /// The page it was opened on
     var openedFrom: JokeDestination? = nil
+    /// The page of cards it grows out of (`jokeZoomSpace`); nil from a link, a widget
+    /// or the notification, where there is no card
+    var zoomSpace: Namespace.ID? = nil
 
     var id: UUID { joke.id }
 }
@@ -774,6 +849,65 @@ struct OpenFullScreenJokeAction {
     func callAsFunction(_ joke: Joke, isJokeOfTheDay: Bool = false, list: [Joke] = [], from page: JokeDestination? = nil) {
         action(FullScreenJoke(joke: joke, isJokeOfTheDay: isJokeOfTheDay, list: list, openedFrom: page))
     }
+}
+
+// MARK: - Zoom from the Card
+
+/// A page of joke cards. A joke opened from it grows out of its card, and shrinks
+/// back into the card of whichever joke is showing when it closes. Each page has a
+/// space of its own: the same joke can be on two pages that are alive at once.
+private struct JokeZoomSpace: ViewModifier {
+    let given: Namespace.ID?
+    @Namespace private var own
+    private var space: Namespace.ID { given ?? own }
+    @Environment(\.openFullScreenJoke) private var openFullScreenJoke
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.jokeZoomSpace, space)
+            .environment(\.openFullScreenJoke, openFullScreenJoke.map { open in
+                OpenFullScreenJokeAction { opened in
+                    var opened = opened
+                    // A page inside another keeps its own
+                    opened.zoomSpace = opened.zoomSpace ?? space
+                    open.action(opened)
+                }
+            })
+    }
+}
+
+private struct JokeZoomSource: ViewModifier {
+    let joke: Joke
+    let cornerRadius: CGFloat
+    @Environment(\.jokeZoomSpace) private var space
+
+    func body(content: Content) -> some View {
+        if let space {
+            content.matchedTransitionSource(id: joke.id, in: space) {
+                $0.clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Apply to each page that shows joke cards, outside the view that opens them.
+    /// A page with two lists that can hold the same joke gives each list a `space`,
+    /// or the joke can grow out of the wrong one of its two cards.
+    func jokeZoomSpace(_ space: Namespace.ID? = nil) -> some View {
+        modifier(JokeZoomSpace(given: space))
+    }
+
+    /// Apply to a joke card: the full screen joke grows out of it
+    func jokeZoomSource(_ joke: Joke, cornerRadius: CGFloat = 16) -> some View {
+        modifier(JokeZoomSource(joke: joke, cornerRadius: cornerRadius))
+    }
+}
+
+private struct JokeZoomSpaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
 }
 
 private struct OpenFullScreenJokeKey: EnvironmentKey {
@@ -790,6 +924,12 @@ extension EnvironmentValues {
     var jokePagingList: [Joke] {
         get { self[JokePagingListKey.self] }
         set { self[JokePagingListKey.self] = newValue }
+    }
+
+    /// Set by `jokeZoomSpace()` on each page of cards
+    var jokeZoomSpace: Namespace.ID? {
+        get { self[JokeZoomSpaceKey.self] }
+        set { self[JokeZoomSpaceKey.self] = newValue }
     }
 
     var openFullScreenJoke: OpenFullScreenJokeAction? {

@@ -44,13 +44,31 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 /// Manages the transition from splash screen to main content
 /// Coordinates background loading during splash for a snappier experience
 struct RootView: View {
+    private enum SplashPhase {
+        case showing
+        /// Home is fading in and the faces are on their way to it
+        case leaving
+        case gone
+    }
+
     /// ViewModel is created lazily AFTER splash screen renders to avoid blocking the main thread
     @State private var jokeViewModel: JokeViewModel?
-    @State private var showSplash = true
+    @State private var splash: SplashPhase = .showing
+    /// Home has been built, so nothing is left to hold up the splash's animation
+    @State private var homeIsBuilt = false
     @State private var splashMinimumTimePassed = false
+    @State private var handoff = SplashHandoff()
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Minimum time to show splash (reduced for faster perceived startup)
     private let minimumSplashDuration: Double = 1.0
+
+    /// How much of that the faces get at least: time to bounce in. It only makes the
+    /// splash longer when building Home took more than the rest.
+    private let minimumFacesDuration: Double = 0.55
+
+    @State private var launchedAt = Date.now
 
     /// Maximum time to show splash before forcing transition (prevents infinite freeze).
     /// A safety net only: `JokeViewModel` stops waiting on the network 1.5s after launch.
@@ -62,20 +80,32 @@ struct RootView: View {
             if let jokeViewModel = jokeViewModel {
                 SplashTransitionView(
                     jokeViewModel: jokeViewModel,
-                    showSplash: $showSplash,
-                    splashMinimumTimePassed: splashMinimumTimePassed
+                    splashMinimumTimePassed: splashMinimumTimePassed,
+                    onReady: leaveSplash
                 )
+                .onAppear {
+                    // Building the view model and Home holds the main thread for a
+                    // moment. The faces wait for that under the still title, and
+                    // start on a later pass, or their entrance is lost to it.
+                    DispatchQueue.main.async {
+                        homeIsBuilt = true
+                        startSplashTimer()
+                    }
+                }
+                .environment(handoff)
+                // Scoped to the fade: an animation on everything inside would reach
+                // the feed's scroll view
+                .animation(.easeInOut(duration: 0.35).delay(0.05)) { $0.opacity(splash == .showing ? 0 : 1) }
             }
 
             // Splash screen overlay
-            if showSplash {
-                SplashScreenView()
-                    .transition(.opacity.combined(with: .scale(scale: 1.02)))
+            if splash != .gone {
+                SplashScreenView(handoff: handoff, isAnimating: homeIsBuilt, isLeaving: splash == .leaving)
                     .zIndex(1)
             }
         }
         .onAppear {
-            startSplashTimer()
+            launchedAt = .now
             startMaximumSplashTimer()
             #if DEBUG
             ShareCardDebugRenderer.renderIfRequested()
@@ -96,8 +126,8 @@ struct RootView: View {
     }
 
     private func startSplashTimer() {
-        // Ensure splash shows for minimum duration
-        DispatchQueue.main.asyncAfter(deadline: .now() + minimumSplashDuration) {
+        let left = minimumSplashDuration - Date.now.timeIntervalSince(launchedAt)
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(left, minimumFacesDuration)) {
             splashMinimumTimePassed = true
         }
     }
@@ -105,10 +135,24 @@ struct RootView: View {
     private func startMaximumSplashTimer() {
         // Fallback: Force transition after maximum duration to prevent infinite freeze
         DispatchQueue.main.asyncAfter(deadline: .now() + maximumSplashDuration) {
-            guard showSplash else { return }
-            withAnimation(.easeInOut(duration: 0.5)) {
-                showSplash = false
-            }
+            leaveSplash()
+        }
+    }
+
+    /// The title fades, the faces fly to their places on Home, and Home fades in
+    /// around them. With Reduce Motion, or no character row to land in, the splash
+    /// fades out and Home fades in.
+    private func leaveSplash() {
+        guard splash == .showing else { return }
+        if reduceMotion || !handoff.canLand {
+            handoff.release()
+        }
+        splash = .leaving
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(SplashHandoff.flightDuration))
+            // In one step, with no animation: Home's faces are where the splash's are
+            splash = .gone
+            handoff.release()
         }
     }
 }
@@ -117,12 +161,12 @@ struct RootView: View {
 /// This ensures SwiftUI receives updates when isInitialLoading changes
 private struct SplashTransitionView: View {
     @ObservedObject var jokeViewModel: JokeViewModel
-    @Binding var showSplash: Bool
     let splashMinimumTimePassed: Bool
+    /// Home can be shown
+    let onReady: () -> Void
 
     var body: some View {
         MainContentView(jokeViewModel: jokeViewModel)
-            .opacity(showSplash ? 0 : 1)
             .onChange(of: jokeViewModel.isInitialLoading) { _, isLoading in
                 checkTransitionConditions()
             }
@@ -137,13 +181,10 @@ private struct SplashTransitionView: View {
 
     private func checkTransitionConditions() {
         // Transition when both conditions are met:
-        // 1. Minimum splash duration has passed
+        // 1. The splash, and the faces on it, have had their minimum time
         // 2. Initial loading is complete
         guard splashMinimumTimePassed, !jokeViewModel.isInitialLoading else { return }
-
-        withAnimation(.easeInOut(duration: 0.5)) {
-            showSplash = false
-        }
+        onReady()
     }
 }
 
@@ -167,6 +208,7 @@ struct MainContentView: View {
     @State private var windowWidth: CGFloat = 0
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(SplashHandoff.self) private var splashHandoff: SplashHandoff?
 
     enum AppTab: Hashable {
         case home
@@ -189,6 +231,10 @@ struct MainContentView: View {
             }
         }
         .tint(.accessibleYellow)
+        .onChange(of: selectedTab) { _, tab in
+            // A link that opens another tab: the splash has no row to fly its faces to
+            splashHandoff?.homeIsShowing = tab == .home
+        }
         .reviewPrompt()
         .onOpenURL { url in
             handleDeepLink(url)
@@ -217,20 +263,15 @@ struct MainContentView: View {
                 isJokeOfTheDay: presented.isJokeOfTheDay,
                 list: presented.list,
                 openedFrom: presented.openedFrom,
+                zoomSpace: presented.zoomSpace,
                 isDark: colorScheme == .dark
             )
         }
         .environment(\.openFullScreenJoke, OpenFullScreenJokeAction { fullScreenJoke = $0 })
-        // A chip on the full screen joke closes it and opens that page in the tab
-        // the person is in. Each tab's stack replaces this with its own.
-        .environment(\.openJokes, OpenJokesAction { destination in
-            fullScreenJoke = nil
-            switch selectedTab {
-            case .home: navigationPath.append(destination)
-            case .me: meNavigationPath.append(destination)
-            case .search: searchNavigationPath.append(destination)
-            }
-        })
+        // A chip or the teller's picture on the full screen joke closes it and opens
+        // that page in the tab the person is in. Each tab's stack replaces this with
+        // its own.
+        .environment(\.openJokes, OpenJokesAction { openFromFullScreen($0) })
         .environment(\.topicJokeCounts, topicJokeCounts)
         // Outermost so every tab, pushed screen and sheet sees it
         .environment(\.isWideLayout, windowWidth >= AdaptiveLayout.wideMinWidth)
@@ -238,6 +279,27 @@ struct MainContentView: View {
             geometry.size.width
         } action: { width in
             windowWidth = width
+        }
+    }
+
+    /// Two steps, or the joke closing and the page sliding in cross each other: the
+    /// page goes in at once, unseen under the joke, then the joke shrinks away and
+    /// there it is.
+    private func openFromFullScreen(_ destination: JokeDestination) {
+        // Its card is under the new page now, so there is nothing to shrink into
+        fullScreenJoke?.zoomSpace = nil
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            switch selectedTab {
+            case .home: navigationPath.append(destination)
+            case .me: meNavigationPath.append(destination)
+            case .search: searchNavigationPath.append(destination)
+            }
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            fullScreenJoke = nil
         }
     }
 
@@ -346,6 +408,7 @@ struct MainContentView: View {
                 },
                 isScrolled: $homeIsScrolled
             )
+            .jokeZoomSpace()
             // The title shows at the top of the feed and fades out on scroll,
             // leaving only the filter: over a scrolling feed it told the reader
             // nothing. Ours takes the system title's place in the bar (a principal
@@ -371,6 +434,7 @@ struct MainContentView: View {
             }
             .navigationDestination(for: JokeCharacter.self) { character in
                 CharacterDetailView(character: character)
+                    .jokeZoomSpace()
             }
             .jokeDestinations(viewModel: jokeViewModel)
         }
@@ -416,6 +480,7 @@ struct MainContentView: View {
     private var meTab: some View {
         NavigationStack(path: $meNavigationPath) {
             MeView(viewModel: jokeViewModel)
+                .jokeZoomSpace()
                 .navigationTitle("My Jokes")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -439,6 +504,7 @@ struct MainContentView: View {
     private var searchTab: some View {
         NavigationStack(path: $searchNavigationPath) {
             SearchView(viewModel: jokeViewModel)
+                .jokeZoomSpace()
                 .navigationTitle("Search")
                 .navigationBarTitleDisplayMode(.inline)
                 .jokeDestinations(viewModel: jokeViewModel)

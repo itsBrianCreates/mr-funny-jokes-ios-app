@@ -13,6 +13,11 @@ struct AllTimeTopTenDetailView: View {
 
     @State private var containerWidth: CGFloat = 0
 
+    /// One per list: a joke can be in both, and it opens from the card that was tapped.
+    /// Kept here, not on the lists, so folding with a joke open doesn't lose them.
+    @Namespace private var funnySpace
+    @Namespace private var notFunnySpace
+
     private var showsBothLists: Bool {
         containerWidth >= sideBySideMinWidth
     }
@@ -83,6 +88,7 @@ struct AllTimeTopTenDetailView: View {
             }
             // A joke opened full screen swipes on through this list, in countdown order
             .environment(\.jokePagingList, viewModel.getJokesForCountdown(type: type).map(\.joke))
+            .jokeZoomSpace(type == .hilarious ? funnySpace : notFunnySpace)
         } else {
             EmptyStateView(type: type)
                 .frame(minHeight: 300)
