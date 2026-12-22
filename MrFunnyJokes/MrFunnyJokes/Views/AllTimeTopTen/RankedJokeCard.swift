@@ -94,6 +94,7 @@ struct RankedJokeCard: View {
             .shadow(color: .black.opacity(0.05), radius: 2, x: 0, y: 1)
         }
         .buttonStyle(.plain)
+        .jokeZoomSource(rankedJoke.joke)
         .jokeCardMenu(joke: rankedJoke.joke, onCopy: onCopy, onSave: onSave)
     }
 }

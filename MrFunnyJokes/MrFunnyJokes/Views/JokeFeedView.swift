@@ -77,9 +77,11 @@ struct JokeFeedView: View {
     /// Width-based rather than size-class-based so it reflows during live resizing.
     private let feedColumns = [GridItem(.adaptive(minimum: 340), spacing: 16, alignment: .top)]
 
-    /// Joke currently anchored at the top of the viewport. Keeps the reader's place
-    /// when the column count changes (fold/unfold, rotation, window resize).
-    @State private var scrollPosition = ScrollPosition(idType: UUID.self)
+    /// The jokes on screen, so the reader's place can be kept when the column count
+    /// changes (fold/unfold, rotation, window resize). Not a `.scrollPosition` binding:
+    /// that pins the list to a joke and pins it again on every new layout, which threw
+    /// a two-column feed back to the top whenever a joke was opened.
+    @State private var onScreen = JokesOnScreen()
 
     /// True while the header is in view, so a width change leaves the user at the top
     /// instead of snapping to the first joke card.
@@ -88,10 +90,12 @@ struct JokeFeedView: View {
     /// True once the feed has scrolled far enough to fade the pinned characters out
     @State private var charactersAreCovered = false
 
-    /// Where the reader settled after their last scroll. Captured only when a scroll comes
-    /// to rest, because a resize rewrites `scrollPosition` from the stale raw offset before
-    /// the width-change handler runs.
+    /// The first joke on screen after the reader's last scroll. Captured only when a scroll
+    /// comes to rest: a resize changes what is on screen before the width-change handler runs.
     @State private var readingAnchorId: UUID?
+
+    /// Scrolls back to `readingAnchorId` after a width change, until the layout has settled
+    @State private var returnToPlace: Task<Void, Never>?
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -151,9 +155,14 @@ struct JokeFeedView: View {
             .padding(.top, 8)
             .padding(.bottom, 16)
             .coordinateSpace(.named(PinnedBehindFeed.feedSpace))
+            // Scrolling to the top goes to the whole feed, not to something in its header:
+            // far down the feed the header is no longer built, and there is nothing to find
+            .id(topAnchorID)
         }
         .scrollDisabled(showsSkeleton)
-        .scrollPosition($scrollPosition, anchor: .top)
+        .onScrollTargetVisibilityChange(idType: UUID.self, threshold: 0.5) { ids in
+            onScreen.ids = Set(ids)
+        }
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentOffset.y + geometry.contentInsets.top < 200
         } action: { _, nearTop in
@@ -170,11 +179,13 @@ struct JokeFeedView: View {
             isScrolled.wrappedValue = scrolled
         }
         .onScrollPhaseChange { oldPhase, newPhase in
+            // The reader has taken over
+            if newPhase == .tracking || newPhase == .interacting { returnToPlace?.cancel() }
             // Only user-driven scrolls move the anchor; resizes and programmatic
             // scrolls settle through other phases and must not overwrite it.
             guard newPhase == .idle,
                   oldPhase == .interacting || oldPhase == .decelerating else { return }
-            readingAnchorId = isNearTop ? nil : scrollPosition.viewID(type: UUID.self)
+            readingAnchorId = isNearTop ? nil : feedJokes.first { onScreen.ids.contains($0.id) }?.id
         }
         .onGeometryChange(for: CGFloat.self) { geometry in
             geometry.size.width
@@ -182,12 +193,17 @@ struct JokeFeedView: View {
             // The scroll view keeps its raw offset across a width change, which lands
             // on a different joke once the column count changes. Re-anchor explicitly.
             guard let anchorId = readingAnchorId else { return }
-            scrollPosition.scrollTo(id: anchorId, anchor: .top)
-            // Lazy rows above the anchor are only estimated on the first pass;
-            // repeat once the new layout has measured them.
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(50))
-                scrollPosition.scrollTo(id: anchorId, anchor: .top)
+            proxy.scrollTo(anchorId, anchor: .top)
+            // The rows above the joke are only estimated at first, so this can land a
+            // few jokes off, more so far down the feed. Repeat while the new layout
+            // measures them; once it is in place, scrolling there again does nothing.
+            returnToPlace?.cancel()
+            returnToPlace = Task { @MainActor in
+                for wait in [50, 100, 150, 200] {
+                    try? await Task.sleep(for: .milliseconds(wait))
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(anchorId, anchor: .top)
+                }
             }
         }
         .refreshable {
@@ -206,12 +222,7 @@ struct JokeFeedView: View {
             // to the anchor anyway nudges the whole page up by the grid's top padding
             guard oldGeneration > 0 else { return }
             // A fresh feed (back after a long break) starts from the top, where the unseen jokes are.
-            // Through the top anchor, not `scrollPosition.scrollTo(edge:)`: that lands on the
-            // grid's own origin, which shifts the feed sideways by its padding.
             readingAnchorId = nil
-            // Let go of the joke the scroll view was pinned to first, or it follows that
-            // joke to wherever the new order put it
-            scrollPosition = ScrollPosition(idType: UUID.self)
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(50))
                 proxy.scrollTo(topAnchorID, anchor: .top)
@@ -219,6 +230,7 @@ struct JokeFeedView: View {
         }
         .onChange(of: viewModel.selectedCategory) {
             // Scroll to top when filter changes
+            readingAnchorId = nil
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(50))
                 withAnimation(.easeOut(duration: 0.25)) {
@@ -231,10 +243,9 @@ struct JokeFeedView: View {
     /// Full-width content above the joke grid
     private var feedHeader: some View {
         VStack(spacing: 16) {
-            // Invisible top anchor for reliable scroll-to-top
+            // Holds the gap above the first item
             Color.clear
                 .frame(height: 0)
-                .id(topAnchorID)
 
             // Offline indicator banner
             if viewModel.isOffline {
@@ -269,6 +280,7 @@ struct JokeFeedView: View {
                     onSave: { viewModel.saveJoke(jokeOfTheDay) },
                     onNotFunny: { viewModel.toggleNotFunny(jokeOfTheDay, surface: "home_card") }
                 )
+                .jokeZoomSource(jokeOfTheDay, cornerRadius: JokeOfTheDayView.cornerRadius)
                 .onAppear {
                     viewModel.markJokeImpression(jokeOfTheDay)
                 }
@@ -431,6 +443,14 @@ struct EndOfFeedView: View {
         .navigationTitle("All Jokes")
         .navigationBarTitleDisplayMode(.inline)
     }
+}
+
+// MARK: - Jokes on Screen
+
+/// A plain object, so noting each row that scrolls past redraws nothing
+@MainActor
+private final class JokesOnScreen {
+    var ids: Set<UUID> = []
 }
 
 // MARK: - Pinned Behind the Feed

@@ -1,10 +1,8 @@
 import SwiftUI
-import Combine
 
 struct SearchView: View {
     @ObservedObject var viewModel: JokeViewModel
     @State private var searchText = ""
-    @State private var debouncedSearchText = ""
     @State private var animateIcon = false
     @State private var lastJokesHash: Int = 0
 
@@ -12,9 +10,6 @@ struct SearchView: View {
 
     /// Cached firestoreIds of matching jokes (stable across refreshes)
     @State private var cachedResultIds: [String] = []
-
-    /// Publisher for debouncing search input
-    private let searchTextPublisher = PassthroughSubject<String, Never>()
 
     /// Returns fresh jokes from viewModel.jokes matching the cached IDs
     /// This ensures ratings and other updates are reflected immediately
@@ -31,7 +26,7 @@ struct SearchView: View {
 
     var body: some View {
         Group {
-            if searchText.isEmpty {
+            if JokeSearch.normalized(searchText).isEmpty {
                 let topics = viewModel.browsableTopics
                 if topics.isEmpty {
                     // Catalog not loaded yet
@@ -51,29 +46,25 @@ struct SearchView: View {
         }
         // Always shown: the browse grid scrolls, and the default drawer hides until pulled down
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search jokes")
+        // Searched on every letter, with no wait for a pause: a search is one quick pass
+        // over text already in memory. Waiting showed "No Results" for each letter typed,
+        // because the results were still the last search's.
         .onChange(of: searchText) { _, newValue in
-            searchTextPublisher.send(newValue)
+            performSearch(query: newValue)
         }
         .onChange(of: viewModel.jokes.count) { _, _ in
             // Re-search when jokes array changes (e.g., after refresh)
             let newHash = viewModel.jokes.count
             if lastJokesHash != newHash {
                 lastJokesHash = newHash
-                performSearch(query: debouncedSearchText)
+                performSearch(query: searchText)
             }
-        }
-        .onReceive(
-            searchTextPublisher
-                .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
-        ) { debouncedValue in
-            debouncedSearchText = debouncedValue
-            performSearch(query: debouncedValue)
         }
         // Listen for rating changes from other ViewModels (e.g., CharacterDetailViewModel)
         // This ensures search results refresh when ratings are made elsewhere
         .onReceive(NotificationCenter.default.publisher(for: .jokeRatingDidChange)) { _ in
-            if !debouncedSearchText.isEmpty {
-                performSearch(query: debouncedSearchText)
+            if !searchText.isEmpty {
+                performSearch(query: searchText)
             }
         }
     }

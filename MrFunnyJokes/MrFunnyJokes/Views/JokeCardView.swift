@@ -43,6 +43,7 @@ struct JokeCardView: View {
                 CharacterIndicatorView(character: character)
             }
         }
+        .jokeZoomSource(joke)
         .jokeCardMenu(joke: joke, onCopy: onCopy, onSave: onSave)
     }
 }
